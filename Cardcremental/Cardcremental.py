@@ -3,15 +3,15 @@ Card Cremental  -  Spielkarte auf Filzmatte und Holztisch (nur tkinter, keine In
 Gesperrte Skills verbergen Namen/Preis und vergrößern sich nicht beim Hovern.
 
 Bedienung:
-    Startbildschirm: "Spielen" / Enter / Leertaste = Speicherslot wählen, "Beenden" = Programm schließen
+    Startbildschirm: "Spielen" = Speicherslot wählen, "Beenden" = Programm schließen
     Speicherslots:   4 Slots, Klick auf einen Slot = laden bzw. neues Spiel, "✕" = Slot löschen,
                      Rechtsklick auf einen Slot = umbenennen (Enter = übernehmen, Esc = abbrechen)
     Gespeichert wird automatisch (alle 5 Sekunden, bei jedem Kauf, beim Zurückgehen und Beenden)
-    P / roter Knopf oben rechts     = Pause (hält Ziehen, Kaufen und Auto Draw an)
-    H                               = zurück zum Startbildschirm
-    Leertaste / Klick auf grüne Matte = nächste Karte ziehen / aufdecken
+    Roter Knopf oben rechts         = Pause anhalten / fortsetzen (hält Ziehen, Kaufen und Auto Draw an)
+    Button im Pausenmenü            = zurück zum Startbildschirm
+    Klick auf grüne Matte           = nächste Karte ziehen / aufdecken
     Rechte Maustaste auf blauer Matte gedrückt halten + ziehen = Skill-Tree verschieben
-    Klick auf Skill-Tree = Skills kaufen / upgraden
+    Klick auf Skill-Tree            = Skills kaufen / upgraden
     F11                             = Vollbild an/aus
     Esc                             = Vollbild beenden
 """
@@ -57,6 +57,7 @@ screen = "home"                  # "home" = Startbildschirm, "slots" = Slot-Ausw
 paused = False                   # Pause (Karten ziehen, Kaufen und Auto Draw sind angehalten)
 pause_hover = False              # Maus über dem Pause-Knopf?
 pause_btn = {"x": -100.0, "y": -100.0, "r": 0.0}   # Lage des Pause-Knopfs
+pause_menu_buttons = {}          # Klick-Bereiche im Pausen-Banner
 home_hover = None                # Knopf unter der Maus auf dem Startbildschirm
 home_buttons = {}                # Knopf-Rechtecke des Startbildschirms
 busy = False
@@ -178,7 +179,7 @@ def is_skill_visible(sid):
 
 
 # Aufbau-Animation: Fortschritt (0..1) jeder Verbindung. Sie wächst vom Quell-Skill aus,
-# sobald dieser erreichbar wird. Der graue Ziel-Skill erscheint erst, wenn die Linie ankommt.
+# sobald dieser erreichbar wird. Der graue Ziel-Skill erst erscheint, wenn die Linie ankommt.
 REVEAL_STEP = 0.05
 # Zweite Stufe: Wird ein Skill freigeschaltet, "färbt" sich die Linie zu seinen Nachfolgern
 # (grau -> rot/grün) vom Skill aus. Erst wenn sie ankommt, wird der Nachfolger farbig.
@@ -893,7 +894,7 @@ def draw_ui():
     if paused:
         draw_pause_banner()
 
-    msg = "Leertaste / Klick auf grüne Matte = Karte ziehen     P = Pause     H = Menü     F11 = Vollbild" if is_skill_unlocked("unlock_deck") else "Kaufe zuerst das Deck in der rechten Matte, um zu starten!"
+    msg = "Klick auf grüne Matte = Karte ziehen     F11 = Vollbild" if is_skill_unlocked("unlock_deck") else "Kaufe zuerst das Deck in der rechten Matte, um zu starten!"
     c.create_text(w / 2 + 1, h - 17 * s, text=msg, fill="#2e1a0c", font=font("Arial", 10, True), tags="ui")
     c.create_text(w / 2, h - 18 * s, text=msg, fill=CREAM, font=font("Arial", 10, True), tags="ui")
 
@@ -1029,7 +1030,7 @@ def on_resize(event=None):
 
 # ---------------------------------------------------------------- Pause
 def draw_pause_button(height):
-    """Kleine rote Filzmatte oben rechts mit rundem Anhalten-Knopf (Pause / Weiter)."""
+    """Kleine rote Filzmatte oben rechts mit direktem Pause-/Wiedergabe-Symbol (ohne Kreis)."""
     c, w, s = canvas, layout["w"], layout["s"]
     mw = height * 1.6
     x1, y0 = w - 16 * s, 8 * s
@@ -1049,39 +1050,56 @@ def draw_pause_button(height):
     rounded(c, x0 + 4 * s, y0 + 4 * s, x1 - 4 * s, y1 - 4 * s, 8 * s, fill="",
             outline="#e0646c", dash=(4, 4), tags="ui")                       # genähtete Naht
 
-    bx, r = (x0 + x1) / 2, height * 0.3                                      # Knopf
+    bx, r = (x0 + x1) / 2, height * 0.3                                      # Klick-Bereich
     pause_btn["x"], pause_btn["y"], pause_btn["r"] = bx, ym, r * 1.15
-    rounded(c, bx - r + 2 * s, ym - r + 2.5 * s, bx + r + 2 * s, ym + r + 2.5 * s, r,
-            fill="#4a0c12", outline="", tags="ui")                           # Knopf-Schatten
-    c.create_oval(bx - r, ym - r, bx + r, ym + r, fill="#f2c75a" if pause_hover else CREAM,
-                  outline="#2e1a0c", width=max(2, int(2 * s)), tags="ui")
-    u = r * 0.5
+    
+    sym_col = "#f2c75a" if pause_hover else CREAM
+    u = r * 0.75
+    
+    # Direktes Zeichnen des Symbols ohne weißen Hintergrundkreis
     if paused:                                                               # Weiter-Dreieck
-        c.create_polygon(bx - u * 0.6, ym - u, bx - u * 0.6, ym + u, bx + u, ym,
-                         fill="#2e1a0c", outline="", tags="ui")
+        c.create_polygon(bx - u * 0.5, ym - u, bx - u * 0.5, ym + u, bx + u * 0.8, ym,
+                         fill=sym_col, outline="", tags="ui")
     else:                                                                    # zwei Pause-Balken
         for sgn in (-1, 1):
-            c.create_rectangle(bx + sgn * u * 0.9 - u * 0.4, ym - u, bx + sgn * u * 0.9 + u * 0.4, ym + u,
-                               fill="#2e1a0c", outline="", tags="ui")
+            c.create_rectangle(bx + sgn * u * 0.5 - u * 0.25, ym - u, bx + sgn * u * 0.5 + u * 0.25, ym + u,
+                               fill=sym_col, outline="", tags="ui")
 
 
 def draw_pause_banner():
+    global pause_menu_buttons
     c, w, h, s = canvas, layout["w"], layout["h"], layout["s"]
     mx, my = w / 2, h / 2
-    bw, bh = 320 * s, 92 * s
+    bw, bh = 340 * s, 150 * s
     x0, y0, x1, y1 = mx - bw / 2, my - bh / 2, mx + bw / 2, my + bh / 2
+    
     rounded(c, x0 + 5 * s, y0 + 6 * s, x1 + 5 * s, y1 + 6 * s, 16 * s,
             fill="#2e1a0c", outline="", tags=("ui", "pause"))
     rounded(c, x0, y0, x1, y1, 16 * s, fill="#6b3e1d", outline="#2e1a0c",
             width=max(2, int(3 * s)), tags=("ui", "pause"))
     rounded(c, x0 + 6 * s, y0 + 6 * s, x1 - 6 * s, y1 - 6 * s, 11 * s, fill="",
             outline="#c9a064", dash=(5, 5), tags=("ui", "pause"))
-    c.create_text(mx + 2 * s, my - 11 * s + 2 * s, text="Pausiert", fill="#2e1a0c",
-                  font=("Georgia", max(10, int(28 * s)), "bold"), tags=("ui", "pause"))
-    c.create_text(mx, my - 11 * s, text="Pausiert", fill=CREAM,
-                  font=("Georgia", max(10, int(28 * s)), "bold"), tags=("ui", "pause"))
-    c.create_text(mx, my + 25 * s, text="Klick auf den Knopf oder P = weiter", fill="#e8c99a",
-                  font=font("Arial", 10, True), tags=("ui", "pause"))
+            
+    c.create_text(mx + 2 * s, y0 + 22 * s + 2 * s, text="Pausiert", fill="#2e1a0c",
+                  font=("Georgia", max(10, int(24 * s)), "bold"), tags=("ui", "pause"))
+    c.create_text(mx, y0 + 22 * s, text="Pausiert", fill=CREAM,
+                  font=("Georgia", max(10, int(24 * s)), "bold"), tags=("ui", "pause"))
+
+    # Menü-Buttons im Pausenbanner zeichnen
+    pause_menu_buttons = {}
+    btn_w, btn_h = 260 * s, 32 * s
+    
+    # 1. Weiter-Button
+    bx1, by1 = mx - btn_w / 2, y0 + 52 * s
+    rounded(c, bx1, by1, bx1 + btn_w, by1 + btn_h, 8 * s, fill="#4a2a12", outline="#c9a064", width=2, tags=("ui", "pause"))
+    c.create_text(mx, by1 + btn_h / 2, text="Weiter spielen", fill=CREAM, font=font("Arial", 11, True), tags=("ui", "pause"))
+    pause_menu_buttons["resume"] = (bx1, by1, bx1 + btn_w, by1 + btn_h)
+
+    # 2. Zum Hauptmenü-Button
+    bx2, by2 = mx - btn_w / 2, y0 + 94 * s
+    rounded(c, bx2, by2, bx2 + btn_w, by2 + btn_h, 8 * s, fill="#4a2a12", outline="#c9a064", width=2, tags=("ui", "pause"))
+    c.create_text(mx, by2 + btn_h / 2, text="Zum Hauptmenü", fill=CREAM, font=font("Arial", 11, True), tags=("ui", "pause"))
+    pause_menu_buttons["home"] = (bx2, by2, bx2 + btn_w, by2 + btn_h)
 
 
 def pause_hit(x, y):
@@ -1354,7 +1372,7 @@ def draw_menu():
     top = my - HOME_MAT[1] / 2 * s
     if screen == "home":
         title, ty, size = "Card Cremental", 90, 40
-        hint = "Enter / Leertaste = Spielen     F11 = Vollbild"
+        hint = "Wähle 'Spielen' zum Starten     F11 = Vollbild"
         for i, (sym, col) in enumerate((("♥", CREAM), ("♦", CREAM), ("♠", "#3a0a10"), ("♣", "#3a0a10"))):
             c.create_text(mx + (i - 1.5) * 52 * s, top + 150 * s, text=sym, fill=col,
                           font=("Segoe UI Symbol", max(8, int(30 * s))), tags="home")
@@ -1497,20 +1515,11 @@ def home_click(event):
 
 
 def go_home(event=None):
-    if screen == "home" or renaming is not None:         # beim Tippen nicht ins Menü springen
+    if screen == "home" or renaming is not None:         
         return
     if screen == "game":
         save_game()
     set_screen("home")
-
-
-def on_space(event=None):
-    if renaming is not None:
-        return
-    if screen == "home":
-        set_screen("slots")
-    elif screen == "game":
-        next_card()
 
 
 # ---------------------------------------------------------------- Hover & Animationsschleife
@@ -1688,7 +1697,18 @@ def handle_click(event):
     if pause_hit(event.x, event.y):
         toggle_pause()
         return
-    if paused or cooldown_active:
+    
+    # Klicks im Pausierungs-Menü prüfen
+    if paused:
+        for btn_name, (x0, y0, x1, y1) in pause_menu_buttons.items():
+            if x0 <= event.x <= x1 and y0 <= event.y <= y1:
+                if btn_name == "resume":
+                    toggle_pause()
+                elif btn_name == "home":
+                    go_home()
+        return
+
+    if cooldown_active:
         return
 
     s, bx, cy = layout["s"], layout["bx"], layout["cy"]
@@ -1767,12 +1787,6 @@ canvas.bind("<Button-3>", on_right_press)
 canvas.bind("<B3-Motion>", on_right_drag)
 canvas.bind("<Motion>", on_mouse_move)
 
-root.bind("<space>", on_space)
-root.bind("<Return>", on_space)
-root.bind("<p>", toggle_pause)
-root.bind("<P>", toggle_pause)
-root.bind("<h>", go_home)
-root.bind("<H>", go_home)
 root.bind("<F11>", toggle_fullscreen)
 root.bind("<Escape>", end_fullscreen)
 
