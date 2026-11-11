@@ -54,7 +54,7 @@ Spring Boot ist ein Open-Source-Framework auf Basis des etablierten Spring Frame
 
 ## 3. Warum sollte man Spring Boot verwenden?
 
-1. Die Verwendung von Spring Boot bietet im Vergleich zu klassischem Java EE oder reinem Spring erhebliche Vorteile in der Praxis:
+Die Verwendung von Spring Boot bietet im Vergleich zu klassischem Java EE oder reinem Spring erhebliche Vorteile in der Praxis:
 
 1. Massive Zeitersparnis: Dank der Auto-Konfiguration und der Starter-Pakete entfällt das manuelle Einrichten von Boilerplate-Code und XML-Konfigurationen. Ein funktionierender Webserver steht in wenigen Minuten.
 
