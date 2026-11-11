@@ -25,8 +25,8 @@ Apache Maven ist ein Software-Projektmanagement- und Build-Management-Werkzeug, 
     <version>1.0.0</version>
 
     <properties>
-        <maven.compiler.source>17</maven.compiler.source>
-        <maven.compiler.target>17</maven.compiler.target>
+        <maven.compiler.source>25</maven.compiler.source>
+        <maven.compiler.target>25</maven.compiler.target>
     </properties>
 
     <!-- Hier werden externe Bibliotheken (Dependencies) eingebunden -->
@@ -34,7 +34,7 @@ Apache Maven ist ein Software-Projektmanagement- und Build-Management-Werkzeug, 
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
-            <version>3.2.5</version>
+            <version>4.1.0</version>
         </dependency>
     </dependencies>
 </project>
@@ -100,7 +100,7 @@ Wir nutzen das spring-boot-starter-parent als Eltern-POM, welches wichtige Grund
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.2.5</version>
+        <version>4.1.0</version>
         <relativePath/>
     </parent>
 
@@ -110,7 +110,7 @@ Wir nutzen das spring-boot-starter-parent als Eltern-POM, welches wichtige Grund
     <name>demo-server</name>
 
     <properties>
-        <java.version>17</java.version>
+        <java.version>25</java.version>
     </properties>
 
     <dependencies>
