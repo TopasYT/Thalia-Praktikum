@@ -21,12 +21,13 @@
         <java.version>25</java.version>
     </properties>
 
-    <dependencies>
+     <dependencies>
         <!-- Starter für die Entwicklung von Web-Anwendungen und REST-APIs (inkl. eingebettetem Tomcat) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>
+        
     </dependencies>
 
     <build>
