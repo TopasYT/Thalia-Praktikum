@@ -31,10 +31,11 @@ public class NotesController {
   @GetMapping
   public List<String> listNotes() throws IOException {
     Path dir = Path.of(notesDir).toAbsolutePath().normalize();
+
     try (Stream<Path> stream = Files.list(dir)) {
       return stream
           .filter(Files::isRegularFile) // nur Dateien, keine Unterordner
-          .map(p -> p.getFileName().toString()) // vom Pfad nur den Dateinamen nehmen
+          .map((Path p) -> p.getFileName().toString()) // vom Pfad nur den Dateinamen nehmen
           .sorted() // alphabetisch sortieren
           .toList();
     }

@@ -21,8 +21,12 @@ a {
   border-radius: 6px;
   color: #0b5ed7;
   text-decoration: none;
+  height: 1.5rem;
 }
 
 a:hover {
   background: #eef4ff; /* Hintergrund beim Drüberfahren mit der Maus */
+  height: 1.75rem;
+  transition: all;
+  transition-duration: 0.3s;
 }
