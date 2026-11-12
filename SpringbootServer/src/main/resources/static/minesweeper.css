@@ -1,0 +1,57 @@
+body {
+  font-family: sans-serif;
+  text-align: center; /* alles zentrieren */
+  margin: 2rem;
+}
+
+#board {
+  display: grid; /* Raster-Layout: Zellen ordnen sich in Zeilen und Spalten an */
+  gap: 2px; /* Abstand zwischen den Zellen */
+  justify-content: center; /* Raster in der Seitenmitte */
+  margin: 1rem 0;
+}
+
+.cell {
+  width: 36px;
+  height: 36px;
+  line-height: 36px; /* gleich wie height: Text wird senkrecht mittig */
+  background: #b0b8c4;
+  border-radius: 4px;
+  font-weight: bold;
+  cursor: pointer; /* Mauszeiger wird zur Hand */
+  user-select: none; /* Text lässt sich nicht aus Versehen markieren */
+  transition: background 0.1s;
+}
+
+.cell:hover {
+  background: #c5ccd6;
+}
+
+.cell.revealed {
+  background: #eef1f5;
+  cursor: default;
+}
+
+.cell.mine {
+  background: #f08080;
+}
+
+/* Zahlenfarben: das Attribut data-count setzt JavaScript */
+.cell[data-count="1"] {
+  color: #0b5ed7;
+}
+.cell[data-count="2"] {
+  color: #2e8b57;
+}
+.cell[data-count="3"] {
+  color: #d9381e;
+}
+.cell[data-count="4"] {
+  color: #4b2a9a;
+}
+
+button {
+  padding: 0.5rem 1.2rem;
+  font-size: 1rem;
+  cursor: pointer;
+}
