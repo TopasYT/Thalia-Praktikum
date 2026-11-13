@@ -28,3 +28,9 @@ git push
 ```bash
 git checkout -b "feature/..."
 ```
+
+## Branch wechseln
+
+```bash
+git checkout "main"
+```
