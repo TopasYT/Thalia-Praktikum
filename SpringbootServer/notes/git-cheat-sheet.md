@@ -22,3 +22,15 @@ git add "pfad/zur/datei.txt"
 git commit -m "Hier eine kleine Berschreibung"
 git push
 ```
+
+## Neuen Branch erzeugen
+
+```bash
+git checkout -b "feature/..."
+```
+
+## Branch wechseln
+
+```bash
+git checkout "main"
+```
