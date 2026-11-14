@@ -1,0 +1,2 @@
+## Befehl:
+`pyinstall`
