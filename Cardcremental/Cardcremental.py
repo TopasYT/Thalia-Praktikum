@@ -8,7 +8,7 @@ Bedienung:
                      Rechtsklick auf einen Slot = umbenennen (Enter = übernehmen, Esc = abbrechen)
     Gespeichert wird automatisch (alle 5 Sekunden, bei jedem Kauf, beim Zurückgehen und Beenden)
     Roter Knopf oben rechts         = Pause anhalten / fortsetzen (hält Ziehen und Kaufen an)
-    Buttons im Pausenmenü           = Weiter spielen, Codes, Decks, Zum Hauptmenü
+    Button im Pausenmenü            = zurück zum Startbildschirm
     Klick auf die Karte             = nächste Karte ziehen / aufdecken (nur wenn die Maus über der Karte ist;
                                       danach 2 Sekunden Zieh-Cooldown, per Skill bis auf 1 Sekunde)
     Schmale gelbe Matte in der Mitte = Liste der letzten Züge (neuester oben)
@@ -41,15 +41,14 @@ MAT_W, MAT_H = 390, 480          # Größe der Filzmatten (grün und blau)
 HIST_W = 120                     # Breite der schmalen gelben Matte (Zug-Liste)
 HIST_GAP = 16                    # Abstand zwischen den Matten
 HIST_MAX = 12                    # So viele letzte Züge werden angezeigt
-FLIP_FRAMES = 14                 # Umdrehen der Karte (je Hälfte - langsamer)
-FLIP_OUT_FRAMES = 14             # alte Karte rutscht zur Seite
-FLIP_RETURN_LEN = 22             # so viele Bilder dauert das Zurückschieben (langsamer)
-SIDE_SHIFT = 90                  # so weit rutscht die alte Karte zur Seite (Entwurfspixel)
+FLIP_FRAMES = 8                  # Umdrehen der Karte (je Hälfte)
+FLIP_OUT_FRAMES = 14             # die alte oberste Karte wird nach links aus dem Bildschirm geschoben
+FLIP_TURN_START = 6              # ab diesem Bild beginnt sich die neue Karte umzudrehen (während die alte noch rausrutscht)
 DELAY = 16
 DRAW_COOLDOWN_MS = 2000          # Zieh-Cooldown: so lange wartet man zwischen zwei Karten
-COOLDOWN_STEP_MS = 100           # Skill "Cooldown": so viel kürzer pro Stufe
-SWAP_SPIN_FRAMES = 20            # Länge der Dreh-Animation des Wechsel-Knopfs
-CD_TICK_MS = 50                  # Takt, in der der Zieh-Cooldown herunterzählt
+COOLDOWN_STEP_MS = 100            # Skill "Cooldown": so viel kürzer pro Stufe
+SWAP_SPIN_FRAMES = 20             # Länge der Dreh-Animation des Wechsel-Knopfs
+CD_TICK_MS = 50                  # Takt, in dem der Zieh-Cooldown herunterzählt
 BUY_COOLDOWN_MS = 300            # Kurzer Cooldown nach Deck-Kauf
 
 SUITS = [("♥", "Herz", "#c8102e"), ("♦", "Karo", "#c8102e"),
@@ -73,12 +72,6 @@ WOOD = ["#8a5a2b", "#7d4f24", "#936233", "#82552a"]
 GRAIN = ["#6b4220", "#5e3a1c", "#a1703c", "#71461f"]
 CREAM = "#f3e3c3"
 
-DECK_STYLES = {
-    "blue": {"name": "Klassisch Blau", "fill": "#1f4e8c", "border": "#12305a", "diamond": "#2b6cb0", "outline": "#63b3ed"},
-    "ruby": {"name": "Rubinrot", "fill": "#8c1f2b", "border": "#521018", "diamond": "#b02b3a", "outline": "#ed6373"},
-    "emerald": {"name": "Smaragdgrün", "fill": "#1f7a4c", "border": "#0f472b", "diamond": "#2b9e63", "outline": "#63e6a1"},
-}
-
 deck = []
 current = None
 rebirth_tokens = 0               # gesammelte Rebirthtoken
@@ -92,11 +85,6 @@ history = []                     # letzte Züge: (Karte, Ertrag in ct), neuester
 money = 10                       # Startkapital: exakt 10 ct
 screen = "home"                  # "home" = Startbildschirm, "slots" = Slot-Auswahl, "game" = Spiel
 paused = False                   # Pause (Karten ziehen und Kaufen sind angehalten)
-pause_subview = "main"           # "main" = Pausenmenü, "codes" = Codes-Menü, "decks" = Decks-Menü
-selected_deck_style = "blue"     # Gewähltes Kartenrücken-Design
-redeemed_codes = []              # Bereits eingelöste Promo-Codes
-code_status_msg = ""             # Rückmeldung nach Code-Eingabe
-code_entry = None                # Eingabefeld für Codes im Pausen-Untermenü
 pause_hover = False              # Maus über dem Pause-Knopf?
 pause_btn = {"x": -100.0, "y": -100.0, "r": 0.0}   # Lage des Pause-Knopfs
 pause_menu_buttons = {}          # Klick-Bereiche im Pausen-Banner
@@ -113,8 +101,9 @@ resize_job = None
 layout = {"s": 1.0, "w": BASE_W, "h": BASE_H, "cx": 219, "mx": 490, "bx": 761, "cy": BASE_H / 2}
 
 tree_pan = {"x": 0.0, "y": 0.0}
-drag_start = {"x": 0, "y": 0, "armed": False, "tracking": False}
+drag_start = {"x": 0, "y": 0, "armed": False, "tracking": False}   # armed = Ziehen wurde auf der blauen Matte gestartet
 
+# Hover & Animations Status
 hovered_skill = None
 target_hovered_skill = None
 hover_progress = {sid: 0.0 for sid in ["unlock_deck", "val_boost", "high_cards", "draw_cooldown", "rebirth"]}
@@ -150,6 +139,7 @@ SKILLS = {
         "ox": 0, "oy": 110, "shape": "circle", "unlocked": False, "repeatable": True, "level": 0, "max_level": 10, "edges": []
     },
     "rebirth": {
+        # Hauptknoten (Quadrat), beliebig oft kaufbar: jeder Kauf gibt 1 Rebirthtoken, der Preis verdoppelt sich
         "name": "Rebirth", "base_cost": 1000, "cost_scale": 2.0, "icon": "rebirth",
         "desc": "Gibt dir 1 Rebirthtoken.",
         "ox": 110, "oy": 0, "shape": "square", "unlocked": False, "repeatable": True, "infinite": True,
@@ -157,10 +147,13 @@ SKILLS = {
     },
 }
 
+# ---------------------------------------------------------------- Ressourcen-Helper für PyInstaller
 def resource_path(relative_path):
+    """Findet eingebettete Ressourcen im PyInstaller-Temp-Ordner oder lokal."""
     base_path = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(base_path, relative_path)
 
+# ---------------------------------------------------------------- Fenster & Icon
 root = tk.Tk()
 root.title("Card Cremental - Hidden Locked Skills Edition")
 root.geometry("980x700")
@@ -182,7 +175,7 @@ def get_skill_cost(data):
 
 def is_skill_unlocked(sid):
     data = SKILLS.get(sid)
-    if data is None:
+    if data is None:                      # abgeschalteter Skill
         return False
     if data.get("repeatable"):
         return data["level"] > 0
@@ -193,6 +186,7 @@ def skill_level(sid):
     return data["level"] if data and data.get("repeatable") else 0
 
 def draw_cooldown_ms():
+    """Aktueller Zieh-Cooldown: 2,0 s minus 0,1 s pro Stufe des Cooldown-Skills (min. 1,0 s)."""
     return max(1000, DRAW_COOLDOWN_MS - COOLDOWN_STEP_MS * skill_level("draw_cooldown"))
 
 def is_skill_done(sid):
@@ -388,7 +382,7 @@ def draw_from_deck():
 
     card = deck.pop()
 
-    if current is not None and card_in_play(current):
+    if current is not None and card_in_play(current):      # Karten abgeschalteter Skills kommen nicht zurück ins Deck
         insert_pos = random.randint(0, len(deck))
         deck.insert(insert_pos, current)
 
@@ -420,7 +414,7 @@ def rounded(c, x1, y1, x2, y2, r, **kw):
 def compute_layout():
     w, h = canvas.winfo_width(), canvas.winfo_height()
     s = max(0.4, min(w / BASE_W, h / BASE_H))
-    off = (MAT_W / 2 + HIST_GAP + HIST_W / 2) * s
+    off = (MAT_W / 2 + HIST_GAP + HIST_W / 2) * s          # Mitte der gelben Matte -> Mitte der grünen/blauen
     layout.update(w=w, h=h, s=s, cx=w / 2 - off, mx=w / 2, bx=w / 2 + off, cy=h / 2 + 14 * s)
 
 def draw_mat(rnd, mx, my, fill, border, specks, stitch, tag, shadow=True, draw_stitch=True, size=None):
@@ -549,7 +543,7 @@ def draw_table():
     draw_frame(planks)
     draw_mat(rnd, layout["cx"], cy, "#1f7a3a", "#0f4d22", ["#238540", "#1b6f34", "#228039"], "#2e9e4f", "gmat")
     draw_mat(rnd, layout["mx"], cy, "#e3b82f", "#8a6a10", ["#e9c43f", "#d4a626", "#dcb02b"], "#f7dc78", "ymat",
-             size=(HIST_W, MAT_H))
+             size=(HIST_W, MAT_H))                              # schmale gelbe Matte: Zug-Liste
 
 def draw_skill_icon(c, kind, x, y, u, col, bg):
     w = max(2, int(1.7 * u))
@@ -584,7 +578,7 @@ def draw_skill_icon(c, kind, x, y, u, col, bg):
     elif kind == "rebirth":
         r = 11 * u
         c.create_arc(x - r, y - r, x + r, y + r, start=60, extent=290, style="arc", outline=col, width=w, tags=tag)
-        ang = math.radians(350)
+        ang = math.radians(350)                                       # Ende des Bogens -> Pfeilspitze
         px, py = x + r * math.cos(ang), y - r * math.sin(ang)
         dx, dy = -math.sin(ang), -math.cos(ang)
         nx, ny = -dy, dx
@@ -594,13 +588,14 @@ def draw_skill_icon(c, kind, x, y, u, col, bg):
     elif kind == "cooldown":
         r = 11 * u
         c.create_oval(x - r, y - r, x + r, y + r, outline=col, width=w, tags=tag)
-        c.create_line(x, y, x, y - 7 * u, fill=col, width=w, tags=tag)
-        c.create_line(x, y, x + 5 * u, y + 3 * u, fill=col, width=w, tags=tag)
-        c.create_line(x - 3 * u, y - 14 * u, x + 3 * u, y - 14 * u, fill=col, width=w, tags=tag)
+        c.create_line(x, y, x, y - 7 * u, fill=col, width=w, tags=tag)             # langer Zeiger
+        c.create_line(x, y, x + 5 * u, y + 3 * u, fill=col, width=w, tags=tag)     # kurzer Zeiger
+        c.create_line(x - 3 * u, y - 14 * u, x + 3 * u, y - 14 * u, fill=col, width=w, tags=tag)   # Krone der Uhr
     else:
         c.create_text(x, y, text=str(kind), fill=col, font=font("Arial", 12, True), tags=tag)
 
 def draw_rebirth_view():
+    """Lila Rebirth-Tree: zeigt die Rebirthtoken (Upgrades dafür kommen später)."""
     c = canvas
     s, bx, cy = layout["s"], layout["bx"], layout["cy"]
     r, my = 40 * s, cy - 75 * s
@@ -619,6 +614,8 @@ def draw_rebirth_view():
         pass
 
 def draw_swap_button():
+    """Kleiner grauer Knopf oben rechts in der Matte: wechselt zwischen Skill-Tree und Rebirth-Tree.
+    Das Symbol sind zwei im Kreis laufende Pfeile, die sich beim Drücken drehen."""
     c = canvas
     c.delete("swapbtn")
     s, bx, cy = layout["s"], layout["bx"], layout["cy"]
@@ -630,11 +627,11 @@ def draw_swap_button():
                   outline="#3d4149", width=max(2, int(2 * s)), tags="swapbtn")
     u, ink = r / 12.0, "#2b2e34"
     ar, lw = 6.4 * u, max(1, int(1.9 * u))
-    for k in (0, 180):
-        st = 100 - swap_angle + k
+    for k in (0, 180):                                         # zwei Pfeile, um 180° versetzt
+        st = 100 - swap_angle + k                              # Anfang des Bogens (Grad), dreht im Uhrzeigersinn
         c.create_arc(x - ar, y - ar, x + ar, y + ar, start=st, extent=140, style="arc",
                      outline=ink, width=lw, tags="swapbtn")
-        ang = math.radians(st)
+        ang = math.radians(st)                                 # Pfeilspitze am Bogenanfang (Uhrzeigersinn)
         px, py = x + ar * math.cos(ang), y - ar * math.sin(ang)
         dx, dy = math.sin(ang), math.cos(ang)
         nx, ny = -dy, dx
@@ -644,6 +641,7 @@ def draw_swap_button():
                          fill=ink, outline="", tags="swapbtn")
 
 def spin_swap(frame=0):
+    """Dreht das Symbol einmal komplett (erst schnell, dann langsamer)."""
     global swap_angle, swap_job
     if screen != "game":
         swap_job = None
@@ -659,6 +657,7 @@ def spin_swap(frame=0):
         draw_swap_button()
 
 def card_hit(x, y):
+    """Ist der Mauszeiger über der Karte (bzw. dem Kartenstapel)?"""
     s, cx, cy = layout["s"], layout["cx"], layout["cy"]
     return abs(x - cx) <= CARD_W * s / 2 and abs(y - cy) <= CARD_H * s / 2
 
@@ -678,6 +677,7 @@ def toggle_tree(event=None):
     spin_swap(0)
 
 def node_hit(data, x, y, nx, ny, node_w):
+    """Liegt der Punkt auf dem Knoten? Kreise zählen nur innerhalb des Kreises, Quadrate im ganzen Feld."""
     if data.get("shape") == "circle":
         return (x - nx) ** 2 + (y - ny) ** 2 <= node_w ** 2
     return abs(x - nx) <= node_w and abs(y - ny) <= node_w
@@ -742,7 +742,7 @@ def draw_skill_tree():
             num_segments = 1
             current_lvl = 0
             if t_data.get("repeatable") and t_data.get("infinite"):
-                num_segments = 1
+                num_segments = 1                                   # unbegrenzter Skill: ganze Linie blau, sobald gekauft
                 current_lvl = 1 if t_data.get("level", 0) > 0 else 0
             elif t_data.get("repeatable"):
                 num_segments = t_data.get("max_level", 1)
@@ -830,9 +830,9 @@ def draw_skill_tree():
             sub_col = "#4a5568"
             show_icon = False
 
-        if data.get("shape") == "circle":
+        if data.get("shape") == "circle":          # Nebenknoten (Side): Kreis
             c.create_oval(box_x1, box_y1, box_x2, box_y2, fill=bg_col, outline=outline_col, width=line_w, tags="skills")
-        else:
+        else:                                      # Hauptknoten (Main): Quadrat
             rounded(c, box_x1, box_y1, box_x2, box_y2, r, fill=bg_col, outline="", tags="skills")
             rounded(c, box_x1, box_y1, box_x2, box_y2, r, fill="", outline=outline_col, width=line_w, tags="skills")
 
@@ -876,7 +876,6 @@ def draw_ui():
     c = canvas
     w, h, s = layout["w"], layout["h"], layout["s"]
     c.delete("ui")
-    destroy_code_entry()
 
     if current and is_skill_unlocked("unlock_deck") and not deck_unlocked_but_not_drawn:
         rank, (_, name, _) = current
@@ -937,6 +936,7 @@ def fmt_gain(n):
     return f"+{n / 100:.2f} €".replace(".", ",") if n >= 100 else f"+{n} ct"
 
 def draw_history():
+    """Schmale gelbe Matte in der Mitte: die letzten Züge, neuester oben."""
     c = canvas
     s, mx, cy = layout["s"], layout["mx"], layout["cy"]
     x0, x1 = mx - HIST_W * s / 2, mx + HIST_W * s / 2
@@ -953,7 +953,7 @@ def draw_history():
         return
     for i, (card, gain) in enumerate(history):
         y = top + 68 * s + i * 32 * s
-        if i == 0:
+        if i == 0:                                           # neuester Zug hervorgehoben
             rounded(c, x0 + 8 * s, y - 14 * s, x1 - 8 * s, y + 14 * s, 8 * s, fill="#f4d869",
                     outline="#b8892a", width=max(1, int(s)), tags="ui")
         rank, (sym, _, col) = card
@@ -963,7 +963,9 @@ def draw_history():
         c.create_text(x1 - 14 * s, y, anchor="e", text=fmt_gain(gain), fill=brown if i == 0 else "#6b5212",
                       font=font("Arial", 9, True), tags="ui")
 
+# ---------------------------------------------------------------- Kartensymbole als eigene Grafiken
 def _heart_unit():
+    """Herz-Umriss (Einheitsgröße: Höhe 1, Mitte bei 0/0), Spitze zeigt nach unten."""
     pts = []
     for i in range(56):
         t = 2 * math.pi * i / 56
@@ -975,9 +977,11 @@ def _heart_unit():
     return [(hx * k * 0.9, -(f - mid) * k) for hx, f in pts]
 
 HEART_UNIT = _heart_unit()
-SUIT_STEM = [(-0.06, 0.12), (0.06, 0.12), (0.17, 0.5), (-0.17, 0.5)]
+SUIT_STEM = [(-0.06, 0.12), (0.06, 0.12), (0.17, 0.5), (-0.17, 0.5)]      # Fuß von Pik und Kreuz
 
 def draw_suit(c, sym, x, y, size, color, angle=0.0, tags="card"):
+    """Zeichnet ein Kartensymbol (Herz, Karo, Pik, Kreuz) als Grafik statt als Textzeichen.
+    size = Höhe in Pixeln, angle = Drehung in Grad (180 = auf dem Kopf)."""
     a = math.radians(angle)
     ca, sa = math.cos(a), math.sin(a)
 
@@ -998,7 +1002,7 @@ def draw_suit(c, sym, x, y, size, color, angle=0.0, tags="card"):
     elif sym == "♦":
         poly([(0, -0.5), (0.34, 0), (0, 0.5), (-0.34, 0)])
     elif sym == "♠":
-        poly([(px * 0.9, -py * 0.8 - 0.1) for px, py in HEART_UNIT])
+        poly([(px * 0.9, -py * 0.8 - 0.1) for px, py in HEART_UNIT])     # umgedrehtes Herz = Spitze oben
         poly(SUIT_STEM)
     elif sym == "♣":
         circle(0, -0.22, 0.2)
@@ -1006,12 +1010,21 @@ def draw_suit(c, sym, x, y, size, color, angle=0.0, tags="card"):
         circle(0.23, 0.07, 0.2)
         circle(0, 0.0, 0.14)
         poly(SUIT_STEM)
-    else:
+    else:                                                                # z.B. Stern beim Joker
         poly([((0.5 if i % 2 == 0 else 0.2) * math.cos(math.radians(-90 + i * 36)),
                (0.5 if i % 2 == 0 else 0.2) * math.sin(math.radians(-90 + i * 36))) for i in range(10)])
 
+# ---------------------------------------------------------------- Karten zeichnen
+def pile_layers(c, s, cx, cy):
+    """Die Karten des Stapels, die unter der obersten Karte hervorschauen."""
+    cw, ch = CARD_W * s, CARD_H * s
+    for i in range(3, 0, -1):
+        off_x, off_y = i * 2.5 * s, i * 3 * s
+        rounded(c, cx - cw / 2 + off_x, cy - ch / 2 + off_y, cx + cw / 2 + off_x, cy + ch / 2 + off_y,
+                18 * s, fill="#d93838", outline="#7a1212", width=max(1, int(s)), tags="card")
+
 def draw_back_card(c, s, cx, cy, sx=1.0, shadow=True):
-    st = DECK_STYLES.get(selected_deck_style, DECK_STYLES["blue"])
+    """Verdeckte Karte (Rückseite). sx < 1 staucht sie für das Umdrehen."""
     cw, ch = CARD_W * s, CARD_H * s
     w = cw * max(sx, 0.02)
     x0, x1, y0, y1 = cx - w / 2, cx + w / 2, cy - ch / 2, cy + ch / 2
@@ -1021,11 +1034,12 @@ def draw_back_card(c, s, cx, cy, sx=1.0, shadow=True):
     rounded(c, x0, y0, x1, y1, 18 * s, fill="#ffffff", outline="#222222", width=max(1, int(2 * s)), tags="card")
     if w > 20 * s:
         inset = 8 * s
-        rounded(c, x0 + inset, y0 + inset, x1 - inset, y1 - inset, 12 * s, fill=st["fill"], outline=st["border"], width=max(1, int(2 * s)), tags="card")
+        rounded(c, x0 + inset, y0 + inset, x1 - inset, y1 - inset, 12 * s, fill="#a31c1c", outline="#7a1212", width=max(1, int(2 * s)), tags="card")
         hw, hh = w * 0.25, ch * 0.25
-        c.create_polygon(cx, cy - hh, cx + hw, cy, cx, cy + hh, cx - hw, cy, fill=st["diamond"], outline=st["outline"], width=max(1, int(s)), tags="card")
+        c.create_polygon(cx, cy - hh, cx + hw, cy, cx, cy + hh, cx - hw, cy, fill="#d93838", outline="#e6a1a1", width=max(1, int(s)), tags="card")
 
 def draw_face_card(c, s, card, cx, cy, sx=1.0, blank=False, shadow=True):
+    """Aufgedeckte Karte mit Mittelpunkt (cx, cy). blank = nur weiße Fläche (beim Umdrehen)."""
     cw, ch = CARD_W * s, CARD_H * s
     w = cw * max(sx, 0.02)
     x0, x1, y0, y1 = cx - w / 2, cx + w / 2, cy - ch / 2, cy + ch / 2
@@ -1079,14 +1093,17 @@ def draw_face_card(c, s, card, cx, cy, sx=1.0, blank=False, shadow=True):
             draw_suit(c, sym, left + fx * cw, top + fy * ch, 31 * s, color, 180 if fy > 0.5 else 0)
 
 def draw_card_stack(sx=1.0):
+    """Das verdeckte Deck (noch keine Karte aufgedeckt)."""
     if screen != "game":
         return
     c = canvas
     s, cx, cy = layout["s"], layout["cx"], layout["cy"]
     c.delete("card")
+    pile_layers(c, s, cx, cy)
     draw_back_card(c, s, cx, cy, sx)
 
 def draw_card(card, sx=1.0, blank=False):
+    """Ruhezustand: Stapel mit der zuletzt gezogenen Karte obenauf."""
     if screen != "game":
         return
     c = canvas
@@ -1097,6 +1114,7 @@ def draw_card(card, sx=1.0, blank=False):
     if deck_unlocked_but_not_drawn:
         draw_card_stack(sx)
         return
+    pile_layers(c, s, cx, cy)
     draw_face_card(c, s, card, cx, cy, sx, blank)
 
 def redraw_all():
@@ -1145,88 +1163,11 @@ def draw_pause_button(height):
         for sgn in (-1, 1):
             c.create_rectangle(bx + sgn * u * 0.5 - u * 0.25, ym - u, bx + sgn * u * 0.5 + u * 0.25, ym + u, fill=sym_col, outline="", tags="ui")
 
-def destroy_code_entry():
-    global code_entry
-    if code_entry is not None:
-        try:
-            code_entry.destroy()
-        except Exception:
-            pass
-        code_entry = None
-
-def redeem_code(event=None):
-    global code_status_msg
-    code_status_msg = "Codes wurden entfernt."
-    draw_ui()
-    canvas.tag_raise("pause")
-
 def draw_pause_banner():
-    global pause_menu_buttons, code_entry
+    global pause_menu_buttons
     c, w, h, s = canvas, layout["w"], layout["h"], layout["s"]
     mx, my = w / 2, h / 2
-    destroy_code_entry()
-    pause_menu_buttons = {}
-
-    if pause_subview == "codes":
-        bw, bh = 360 * s, 210 * s
-        x0, y0, x1, y1 = mx - bw / 2, my - bh / 2, mx + bw / 2, my + bh / 2
-        rounded(c, x0 + 5 * s, y0 + 6 * s, x1 + 5 * s, y1 + 6 * s, 16 * s, fill="#2e1a0c", outline="", tags=("ui", "pause"))
-        rounded(c, x0, y0, x1, y1, 16 * s, fill="#6b3e1d", outline="#2e1a0c", width=max(2, int(3 * s)), tags=("ui", "pause"))
-        rounded(c, x0 + 6 * s, y0 + 6 * s, x1 - 6 * s, y1 - 6 * s, 11 * s, fill="", outline="#c9a064", dash=(5, 5), tags=("ui", "pause"))
-
-        c.create_text(mx, y0 + 26 * s, text="Codes", fill=CREAM, font=font("Georgia", 20, True), tags=("ui", "pause"))
-        c.create_text(x0 + 24 * s, y0 + 58 * s, anchor="w", text="Promo-Code eingeben:", fill="#f2c75a", font=font("Arial", 10, True), tags=("ui", "pause"))
-
-        code_entry = tk.Entry(root, font=font("Arial", 11, True), width=15, bg="#2e1a0c", fg=CREAM,
-                              insertbackground=CREAM, relief="flat", highlightthickness=2,
-                              highlightbackground="#c9a064", highlightcolor="#f2c75a")
-        code_entry.bind("<Return>", redeem_code)
-        c.create_window(x0 + 24 * s, y0 + 86 * s, anchor="w", window=code_entry, tags=("ui", "pause"))
-
-        rx0, ry0, rx1, ry1 = x1 - 120 * s, y0 + 71 * s, x1 - 24 * s, y0 + 101 * s
-        rounded(c, rx0, ry0, rx1, ry1, 7 * s, fill="#2f855a", outline="#1c4532", width=2, tags=("ui", "pause"))
-        c.create_text((rx0 + rx1) / 2, (ry0 + ry1) / 2, text="Einlösen", fill=CREAM, font=font("Arial", 10, True), tags=("ui", "pause"))
-        pause_menu_buttons["redeem"] = (rx0, ry0, rx1, ry1)
-
-        if code_status_msg:
-            c.create_text(mx, y0 + 122 * s, text=code_status_msg, fill="#f2c75a", font=font("Arial", 10, True), tags=("ui", "pause"))
-
-        bx_back, by_back = mx - 130 * s, y1 - 48 * s
-        rounded(c, bx_back, by_back, bx_back + 260 * s, by_back + 32 * s, 8 * s, fill="#4a2a12", outline="#c9a064", width=2, tags=("ui", "pause"))
-        c.create_text(mx, by_back + 16 * s, text="Zurück", fill=CREAM, font=font("Arial", 11, True), tags=("ui", "pause"))
-        pause_menu_buttons["back_pause"] = (bx_back, by_back, bx_back + 260 * s, by_back + 32 * s)
-        return
-
-    if pause_subview == "decks":
-        bw, bh = 380 * s, 210 * s
-        x0, y0, x1, y1 = mx - bw / 2, my - bh / 2, mx + bw / 2, my + bh / 2
-        rounded(c, x0 + 5 * s, y0 + 6 * s, x1 + 5 * s, y1 + 6 * s, 16 * s, fill="#2e1a0c", outline="", tags=("ui", "pause"))
-        rounded(c, x0, y0, x1, y1, 16 * s, fill="#6b3e1d", outline="#2e1a0c", width=max(2, int(3 * s)), tags=("ui", "pause"))
-        rounded(c, x0 + 6 * s, y0 + 6 * s, x1 - 6 * s, y1 - 6 * s, 11 * s, fill="", outline="#c9a064", dash=(5, 5), tags=("ui", "pause"))
-
-        c.create_text(mx, y0 + 26 * s, text="Decks", fill=CREAM, font=font("Georgia", 20, True), tags=("ui", "pause"))
-        c.create_text(x0 + 24 * s, y0 + 58 * s, anchor="w", text="Kartenrücken wählen:", fill="#f2c75a", font=font("Arial", 10, True), tags=("ui", "pause"))
-
-        styles = [("blue", "Klassisch Blau"), ("ruby", "Rubinrot"), ("emerald", "Smaragdgrün")]
-        btn_w = (bw - 64 * s) / 3
-        for idx, (st_key, st_label) in enumerate(styles):
-            sx0 = x0 + 24 * s + idx * (btn_w + 8 * s)
-            sy0 = y0 + 76 * s
-            sx1, sy1 = sx0 + btn_w, sy0 + 48 * s
-            active = selected_deck_style == st_key
-            rounded(c, sx0, sy0, sx1, sy1, 8 * s, fill="#8a5a2b" if active else "#4a2a12",
-                    outline="#f2c75a" if active else "#c9a064", width=2, tags=("ui", "pause"))
-            c.create_text((sx0 + sx1) / 2, (sy0 + sy1) / 2, text=st_label,
-                          fill="#f2c75a" if active else CREAM, font=font("Arial", 9, True), tags=("ui", "pause"))
-            pause_menu_buttons[f"deck_{st_key}"] = (sx0, sy0, sx1, sy1)
-
-        bx_back, by_back = mx - 130 * s, y1 - 48 * s
-        rounded(c, bx_back, by_back, bx_back + 260 * s, by_back + 32 * s, 8 * s, fill="#4a2a12", outline="#c9a064", width=2, tags=("ui", "pause"))
-        c.create_text(mx, by_back + 16 * s, text="Zurück", fill=CREAM, font=font("Arial", 11, True), tags=("ui", "pause"))
-        pause_menu_buttons["back_pause"] = (bx_back, by_back, bx_back + 260 * s, by_back + 32 * s)
-        return
-
-    bw, bh = 340 * s, 236 * s
+    bw, bh = 340 * s, 150 * s
     x0, y0, x1, y1 = mx - bw / 2, my - bh / 2, mx + bw / 2, my + bh / 2
 
     rounded(c, x0 + 5 * s, y0 + 6 * s, x1 + 5 * s, y1 + 6 * s, 16 * s, fill="#2e1a0c", outline="", tags=("ui", "pause"))
@@ -1236,6 +1177,7 @@ def draw_pause_banner():
     c.create_text(mx + 2 * s, y0 + 22 * s + 2 * s, text="Pausiert", fill="#2e1a0c", font=("Georgia", max(10, int(24 * s)), "bold"), tags=("ui", "pause"))
     c.create_text(mx, y0 + 22 * s, text="Pausiert", fill=CREAM, font=("Georgia", max(10, int(24 * s)), "bold"), tags=("ui", "pause"))
 
+    pause_menu_buttons = {}
     btn_w, btn_h = 260 * s, 32 * s
 
     bx1, by1 = mx - btn_w / 2, y0 + 52 * s
@@ -1245,34 +1187,21 @@ def draw_pause_banner():
 
     bx2, by2 = mx - btn_w / 2, y0 + 94 * s
     rounded(c, bx2, by2, bx2 + btn_w, by2 + btn_h, 8 * s, fill="#4a2a12", outline="#c9a064", width=2, tags=("ui", "pause"))
-    c.create_text(mx, by2 + btn_h / 2, text="Codes", fill=CREAM, font=font("Arial", 11, True), tags=("ui", "pause"))
-    pause_menu_buttons["codes"] = (bx2, by2, bx2 + btn_w, by2 + btn_h)
-
-    bx3, by3 = mx - btn_w / 2, y0 + 136 * s
-    rounded(c, bx3, by3, bx3 + btn_w, by3 + btn_h, 8 * s, fill="#4a2a12", outline="#c9a064", width=2, tags=("ui", "pause"))
-    c.create_text(mx, by3 + btn_h / 2, text="Decks", fill=CREAM, font=font("Arial", 11, True), tags=("ui", "pause"))
-    pause_menu_buttons["decks"] = (bx3, by3, bx3 + btn_w, by3 + btn_h)
-
-    bx4, by4 = mx - btn_w / 2, y0 + 178 * s
-    rounded(c, bx4, by4, bx4 + btn_w, by4 + btn_h, 8 * s, fill="#4a2a12", outline="#c9a064", width=2, tags=("ui", "pause"))
-    c.create_text(mx, by4 + btn_h / 2, text="Zum Hauptmenü", fill=CREAM, font=font("Arial", 11, True), tags=("ui", "pause"))
-    pause_menu_buttons["home"] = (bx4, by4, bx4 + btn_w, by4 + btn_h)
+    c.create_text(mx, by2 + btn_h / 2, text="Zum Hauptmenü", fill=CREAM, font=font("Arial", 11, True), tags=("ui", "pause"))
+    pause_menu_buttons["home"] = (bx2, by2, bx2 + btn_w, by2 + btn_h)
 
 def pause_hit(x, y):
     return (x - pause_btn["x"]) ** 2 + (y - pause_btn["y"]) ** 2 <= pause_btn["r"] ** 2
 
 def toggle_pause(event=None):
-    global paused, pause_subview, code_status_msg
+    global paused
     if screen != "game":
         return
     paused = not paused
-    pause_subview = "main"
-    code_status_msg = ""
-    if not paused:
-        destroy_code_entry()
     draw_ui()
     canvas.tag_raise("pause")
 
+# ---------------------------------------------------------------- Speicherstände (4 Slots)
 NUM_SLOTS = 4
 SAVE_NAME = "card_cremental_saves.json"
 NAME_MAX = 16
@@ -1283,19 +1212,21 @@ current_slot = None
 confirm_delete = None
 
 def candidate_dirs():
+    """Mögliche Speicherordner in dieser Reihenfolge (funktioniert auch als PyInstaller-EXE)."""
     dirs = []
     base = os.getenv("APPDATA") or os.getenv("LOCALAPPDATA")
     if base:
         dirs.append(os.path.join(base, "CardCremental"))
     dirs.append(os.path.join(os.path.expanduser("~"), "CardCremental"))
     if getattr(sys, "frozen", False):
-        dirs.append(os.path.dirname(sys.executable))
+        dirs.append(os.path.dirname(sys.executable))          # Ordner der EXE (nicht der Temp-Ordner!)
     else:
         dirs.append(os.path.dirname(os.path.abspath(__file__)))
     dirs.append(os.path.join(tempfile.gettempdir(), "CardCremental"))
     return dirs
 
 def find_save_file():
+    """Nimmt den ersten Ordner, in dem man wirklich schreiben kann."""
     for folder in candidate_dirs():
         try:
             os.makedirs(folder, exist_ok=True)
@@ -1339,6 +1270,7 @@ def load_file():
             if isinstance(names[i], str) and names[i].strip():
                 save_data["names"][i] = names[i].strip()[:NAME_MAX]
     except ValueError:
+        # Datei kaputt: Kopie behalten, damit nichts unwiederbringlich überschrieben wird
         try:
             os.replace(SAVE_FILE, SAVE_FILE + ".kaputt")
         except OSError:
@@ -1347,6 +1279,7 @@ def load_file():
         pass
 
 def write_file():
+    """Schreibt alle Slots. Mehrere Versuche (Virenscanner/Explorer sperren Dateien manchmal kurz)."""
     global save_ok
     if not SAVE_FILE:
         save_ok = False
@@ -1363,12 +1296,12 @@ def write_file():
                 f.write(data)
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(tmp, SAVE_FILE)
+            os.replace(tmp, SAVE_FILE)           # erst komplett schreiben, dann ersetzen
             save_ok = True
             return True
         except OSError:
             time.sleep(0.05)
-    try:
+    try:                                         # Notlösung: direkt in die Datei schreiben
         with open(SAVE_FILE, "w", encoding="utf-8") as f:
             f.write(data)
         save_ok = True
@@ -1378,6 +1311,7 @@ def write_file():
         return False
 
 def log_error(exc_type, exc, tb):
+    """Fehler in einer Logdatei festhalten (bei --windowed gibt es sonst keine Konsole)."""
     try:
         folder = os.path.dirname(SAVE_FILE) if SAVE_FILE else tempfile.gettempdir()
         with open(os.path.join(folder, "card_cremental_error.log"), "a", encoding="utf-8") as f:
@@ -1395,8 +1329,6 @@ def snapshot():
         "history": [[c, e] for c, e in history],
         "undrawn": deck_unlocked_but_not_drawn,
         "pan": [tree_pan["x"], tree_pan["y"]],
-        "deck_style": selected_deck_style,
-        "codes": list(redeemed_codes),
         "saved": time.time(),
     }
 
@@ -1414,11 +1346,9 @@ def sync_animations():
 
 def reset_state():
     global money, current, deck, deck_unlocked_but_not_drawn, target_hovered_skill, tooltip_active_skill, draw_cd_left
-    global rebirth_tokens, tree_mode, selected_deck_style, redeemed_codes
+    global rebirth_tokens, tree_mode
     rebirth_tokens = 0
     tree_mode = "skills"
-    selected_deck_style = "blue"
-    redeemed_codes = []
     money = 10
     draw_cd_left = 0.0
     current = None
@@ -1437,13 +1367,9 @@ def reset_state():
     sync_animations()
 
 def apply_snapshot(data):
-    global money, current, deck_unlocked_but_not_drawn, rebirth_tokens, selected_deck_style, redeemed_codes
+    global money, current, deck_unlocked_but_not_drawn, rebirth_tokens
     money = int(data["money"])
     rebirth_tokens = max(0, int(data.get("tokens", 0)))
-    selected_deck_style = data.get("deck_style", "blue")
-    if selected_deck_style not in DECK_STYLES:
-        selected_deck_style = "blue"
-    redeemed_codes = list(data.get("codes", []))
     for sid, saved in data.get("skills", {}).items():
         if sid in SKILLS:
             SKILLS[sid]["unlocked"] = bool(saved.get("unlocked", False))
@@ -1473,6 +1399,7 @@ def slot_info(i):
         return None
     try:
         euro = f"{int(data['money']) / 100:.2f}".replace(".", ",")
+        # nur Fähigkeiten zählen, die es im Spiel noch gibt
         n = sum(1 for sid, d in data.get("skills", {}).items()
                 if sid in SKILLS and (d.get("unlocked") or d.get("level", 0) > 0))
         return f"{euro} €  ·  {n} Fähigkeiten"
@@ -1480,10 +1407,9 @@ def slot_info(i):
         return "beschädigter Spielstand"
 
 def open_slot(i):
-    global current_slot, paused, pause_subview
+    global current_slot, paused
     current_slot = i
     paused = False
-    pause_subview = "main"
     reset_state()
     data = save_data["slots"][i]
     if data:
@@ -1565,7 +1491,6 @@ def set_screen(name):
     global screen, home_hover, confirm_delete, cursor_state
     cursor_state = ""
     finish_rename(True)
-    destroy_code_entry()
     screen = name
     home_hover = None
     confirm_delete = None
@@ -1712,7 +1637,6 @@ def home_click(event):
 def go_home(event=None):
     if screen == "home" or renaming is not None:
         return
-    destroy_code_entry()
     if screen == "game":
         save_game()
     set_screen("home")
@@ -1762,7 +1686,7 @@ def on_mouse_move(event):
         swap_hover = over_swap
         draw_ui()
     want = "hand2" if (over or over_swap or over_card) else ""
-    if want != cursor_state:
+    if want != cursor_state:                      # Hand-Zeiger nur über klickbaren Dingen
         cursor_state = want
         canvas.config(cursor=want)
     if paused:
@@ -1815,60 +1739,45 @@ def next_card(event=None):
 
     busy = True
     draw_cd_total = float(draw_cooldown_ms())
-    draw_cd_left = draw_cd_total
+    draw_cd_left = draw_cd_total                # Zieh-Cooldown startet mit jeder Karte
     if deck_unlocked_but_not_drawn:
         deck_unlocked_but_not_drawn = False
         current = draw_from_deck()
         flip_from_back(0)
     else:
-        return_old_card(0, current)
+        flip(0, current)
 
 def ease_out(t):
     return 1 - (1 - t) ** 3
 
-def return_old_card(frame, old_card):
-    """Schritt 1: Die aktuelle (alte) Karte wird komplett unter den Stapel zurückgeschoben."""
+def ease_in_out(t):
+    return 3 * t * t - 2 * t * t * t
+
+def draw_flip_scene(frame, old_card):
+    """Ein Bild der Zieh-Animation:
+    1. die oberste (alte) Karte wird nach links aus dem Bildschirm geschoben (erst langsam, dann schneller),
+    2. währenddessen dreht sich die nächste Karte vom Stapel um und zeigt ihre Vorderseite."""
     c = canvas
     s, cx, cy = layout["s"], layout["cx"], layout["cy"]
     c.delete("card")
+    reveal = FLIP_TURN_START + FLIP_FRAMES                      # ab hier liegt die neue Karte offen
 
-    t = min(1.0, (frame + 1) / FLIP_RETURN_LEN)
-    off = -SIDE_SHIFT * s * (1 - ease_out(t))
-
-    if old_card is not None:
-        draw_face_card(c, s, old_card, cx + off, cy)
-
-    if frame < FLIP_RETURN_LEN - 1:
-        root.after(DELAY, return_old_card, frame + 1, old_card)
+    pile_layers(c, s, cx, cy)
+    if frame < FLIP_TURN_START:
+        draw_back_card(c, s, cx, cy, 1.0)                       # oberste Karte des Stapels (noch verdeckt)
+    elif frame < reveal:
+        draw_back_card(c, s, cx, cy, 1.0 - (frame - FLIP_TURN_START + 1) / FLIP_FRAMES)   # dreht sich weg ...
     else:
-        global current
-        current = draw_from_deck()
-        draw_ui()
-        flip_new_card(0)
+        sx = (frame - reveal + 1) / FLIP_FRAMES
+        draw_face_card(c, s, current, cx, cy, sx, blank=sx < 1.0)                          # ... und zeigt die neue Karte
 
-def flip_new_card(frame):
-    """Schritt 2: Die neue Karte wird vom verdeckten Deck aufgedeckt."""
-    global busy
-    total_frames = FLIP_FRAMES * 2
-    if frame >= total_frames:
-        draw_card(current)
-        busy = False
-        return
-
-    c = canvas
-    s, cx, cy = layout["s"], layout["cx"], layout["cy"]
-    c.delete("card")
-
-    if frame < FLIP_FRAMES:
-        sx = 1.0 - (frame + 1) / FLIP_FRAMES
-        draw_back_card(c, s, cx, cy, sx)
-    else:
-        sx = (frame + 1 - FLIP_FRAMES) / FLIP_FRAMES
-        draw_face_card(c, s, current, cx, cy, sx, blank=sx < 1.0)
-
-    root.after(DELAY, flip_new_card, frame + 1)
+    if old_card is not None and frame < FLIP_OUT_FRAMES:
+        dist = cx + CARD_W * s / 2 + 12 * s                     # so weit, bis die Karte komplett links aus dem Fenster ist
+        t = (frame + 1) / FLIP_OUT_FRAMES
+        draw_face_card(c, s, old_card, cx - dist * t * t, cy)   # liegt oben, beschleunigt beim Wegschieben
 
 def flip_from_back(frame):
+    """Allererste Karte: das verdeckte Deck dreht sich um."""
     global busy
     if frame == FLIP_FRAMES:
         draw_ui()
@@ -1879,12 +1788,26 @@ def flip_from_back(frame):
     c = canvas
     s, cx, cy = layout["s"], layout["cx"], layout["cy"]
     c.delete("card")
+    pile_layers(c, s, cx, cy)
     if frame < FLIP_FRAMES:
         draw_back_card(c, s, cx, cy, 1.0 - (frame + 1) / FLIP_FRAMES)
     else:
         sx = (frame + 1 - FLIP_FRAMES) / FLIP_FRAMES
         draw_face_card(c, s, current, cx, cy, sx, blank=sx < 1.0)
     root.after(DELAY, flip_from_back, frame + 1)
+
+def flip(frame, old_card):
+    global busy, current
+    reveal = FLIP_TURN_START + FLIP_FRAMES
+    if frame == reveal:
+        current = draw_from_deck()
+        draw_ui()
+    if frame >= max(reveal + FLIP_FRAMES, FLIP_OUT_FRAMES):
+        draw_card(current)
+        busy = False
+        return
+    draw_flip_scene(frame, old_card)
+    root.after(DELAY, flip, frame + 1, old_card)
 
 def over_blue_mat(x, y):
     s, bx, cy = layout["s"], layout["bx"], layout["cy"]
@@ -1897,26 +1820,27 @@ def on_right_press(event):
     if screen != "game" or paused or tree_mode != "skills":
         return
     inside = over_blue_mat(event.x, event.y)
-    drag_start.update(x=event.x, y=event.y, armed=inside, tracking=inside)
+    drag_start.update(x=event.x, y=event.y, armed=inside, tracking=inside)   # nur auf der blauen Matte starten
 
 def on_right_drag(event):
+    """Verschiebt den Skill-Tree nur, solange der Mauszeiger über der blauen Matte ist."""
     if screen != "game" or paused or tree_mode != "skills" or not drag_start["armed"]:
         return
     if not over_blue_mat(event.x, event.y):
-        drag_start["tracking"] = False
+        drag_start["tracking"] = False             # Zeiger hat die Matte verlassen: nicht mehr mitziehen
         return
     if drag_start["tracking"]:
         s = layout["s"]
         tree_pan["x"] += (event.x - drag_start["x"]) / s
         tree_pan["y"] += (event.y - drag_start["y"]) / s
         draw_skill_tree()
-    drag_start.update(x=event.x, y=event.y, tracking=True)
+    drag_start.update(x=event.x, y=event.y, tracking=True)   # bei Rückkehr auf die Matte ohne Sprung weitermachen
 
 def on_right_release(event):
     drag_start.update(armed=False, tracking=False)
 
 def handle_click(event):
-    global money, current, deck_unlocked_but_not_drawn, rebirth_tokens, pause_subview, selected_deck_style, code_status_msg
+    global money, current, deck_unlocked_but_not_drawn, rebirth_tokens
     if screen != "game":
         home_click(event)
         return
@@ -1929,33 +1853,8 @@ def handle_click(event):
             if x0 <= event.x <= x1 and y0 <= event.y <= y1:
                 if btn_name == "resume":
                     toggle_pause()
-                elif btn_name == "codes":
-                    pause_subview = "codes"
-                    code_status_msg = ""
-                    draw_ui()
-                    canvas.tag_raise("pause")
-                elif btn_name == "decks":
-                    pause_subview = "decks"
-                    draw_ui()
-                    canvas.tag_raise("pause")
-                elif btn_name == "back_pause":
-                    pause_subview = "main"
-                    destroy_code_entry()
-                    draw_ui()
-                    canvas.tag_raise("pause")
-                elif btn_name == "redeem":
-                    redeem_code()
-                elif btn_name.startswith("deck_"):
-                    st_key = btn_name[5:]
-                    if st_key in DECK_STYLES:
-                        selected_deck_style = st_key
-                        save_game()
-                        draw_card(current)
-                        draw_ui()
-                        canvas.tag_raise("pause")
                 elif btn_name == "home":
                     go_home()
-                return
         return
 
     if swap_hit(event.x, event.y):
@@ -1970,7 +1869,7 @@ def handle_click(event):
     mx0, my0, mx1, my1 = bx - mw / 2, cy - mh / 2, bx + mw / 2, cy + mh / 2
 
     if tree_mode == "rebirth" and mx0 <= event.x <= mx1 and my0 <= event.y <= my1:
-        return
+        return                                   # im Rebirth-Tree gibt es (noch) nichts anzuklicken
 
     if mx0 <= event.x <= mx1 and my0 <= event.y <= my1:
         node_w = 22 * s
@@ -2011,9 +1910,10 @@ def handle_click(event):
         return
 
     if card_hit(event.x, event.y) and is_skill_unlocked("unlock_deck"):
-        next_card()
+        next_card()                              # nur ein Klick auf die Karte selbst dreht sie
 
 def draw_cooldown_bar():
+    """Balken unter der Karte: füllt sich, bis die nächste Karte gezogen werden kann."""
     c = canvas
     c.delete("cdbar")
     if screen != "game" or draw_cd_left <= 0 or not is_skill_unlocked("unlock_deck"):
@@ -2036,6 +1936,7 @@ def draw_cooldown_bar():
     c.create_text((x0 + x1) / 2, y1 + 11 * s, text=label, fill=CREAM, font=font("Arial", 9, True), tags="cdbar")
 
 def cooldown_tick():
+    """Zieht die echt vergangene Zeit vom Zieh-Cooldown ab (nicht in der Pause und nicht im Menü)."""
     global draw_cd_left, cd_last_tick
     now = time.monotonic()
     dt_ms = (now - cd_last_tick) * 1000.0
@@ -2046,7 +1947,7 @@ def cooldown_tick():
     root.after(CD_TICK_MS, cooldown_tick)
 
 def live_ui_update():
-    if screen == "game" and not paused:
+    if screen == "game":
         draw_ui()
         draw_skill_tree()
         canvas.tag_raise("pause")
