@@ -8,14 +8,14 @@ Bedienung:
                      Rechtsklick auf einen Slot = umbenennen (Enter = übernehmen, Esc = abbrechen)
     Gespeichert wird automatisch (alle 5 Sekunden, bei jedem Kauf, beim Zurückgehen und Beenden)
     Roter Knopf oben rechts         = Pause anhalten / fortsetzen (hält Ziehen und Kaufen an)
-    Button im Pausenmenü            = zurück zum Startbildschirm
+    Buttons im Pausenmenü         = Weiter spielen, Code eingeben, Zum Hauptmenü
     Klick auf die Karte             = nächste Karte ziehen / aufdecken (nur wenn die Maus über der Karte ist;
                                       danach 2 Sekunden Zieh-Cooldown, per Skill bis auf 1 Sekunde)
     Schmale gelbe Matte in der Mitte = Liste der letzten Züge (neuester oben)
     Rechte Maustaste auf blauer Matte gedrückt halten + ziehen = Skill-Tree verschieben
                                       (nur solange der Mauszeiger über der blauen Matte ist)
     Klick auf Skill-Tree            = Skills kaufen / upgraden
-    Rebirth (rechts vom Deck)       = gibt dir 1 Rebirthtoken
+    Rebirth (rechts vom Deck)       = gibt dir 1 Rebirthtoken und setzt den Skill-Tree zurück
     Grauer Knopf in der rechten oberen Ecke der blauen Matte = zwischen Skill-Tree (blau) und Rebirth-Tree (lila) wechseln
     F11                             = Vollbild an/aus
     Esc                             = Vollbild beenden
@@ -46,10 +46,11 @@ FLIP_OUT_FRAMES = 14             # die alte oberste Karte wird nach links aus de
 FLIP_TURN_START = 6              # ab diesem Bild beginnt sich die neue Karte umzudrehen (während die alte noch rausrutscht)
 DELAY = 16
 DRAW_COOLDOWN_MS = 2000          # Zieh-Cooldown: so lange wartet man zwischen zwei Karten
-COOLDOWN_STEP_MS = 100            # Skill "Cooldown": so viel kürzer pro Stufe
-SWAP_SPIN_FRAMES = 20             # Länge der Dreh-Animation des Wechsel-Knopfs
+COOLDOWN_STEP_MS = 100           # Skill "Cooldown": so viel kürzer pro Stufe
+SWAP_SPIN_FRAMES = 20            # Länge der Dreh-Animation des Wechsel-Knopfs
 CD_TICK_MS = 50                  # Takt, in dem der Zieh-Cooldown herunterzählt
 BUY_COOLDOWN_MS = 300            # Kurzer Cooldown nach Deck-Kauf
+INFINITE_MONEY = 10 ** 18        # Praktisch unendliches Geld in Cent
 
 SUITS = [("♥", "Herz", "#c8102e"), ("♦", "Karo", "#c8102e"),
          ("♠", "Pik", "#111111"), ("♣", "Kreuz", "#111111")]
@@ -75,6 +76,7 @@ CREAM = "#f3e3c3"
 deck = []
 current = None
 rebirth_tokens = 0               # gesammelte Rebirthtoken
+admin_infinite_money = False     # bleibt nach Rebirth aktiv und hält Geld auf unendlich
 tree_mode = "skills"             # "skills" = blauer Skill-Tree, "rebirth" = lila Rebirth-Tree
 swap_hover = False               # Maus über dem grauen Wechsel-Knopf?
 cursor_state = ""                # aktueller Mauszeiger auf der Spielfläche ("hand2" = klickbar)
@@ -88,6 +90,7 @@ paused = False                   # Pause (Karten ziehen und Kaufen sind angehalt
 pause_hover = False              # Maus über dem Pause-Knopf?
 pause_btn = {"x": -100.0, "y": -100.0, "r": 0.0}   # Lage des Pause-Knopfs
 pause_menu_buttons = {}          # Klick-Bereiche im Pausen-Banner
+code_dialog = None               # offenes Eingabefenster für Codes
 home_hover = None                # Knopf unter der Maus auf dem Startbildschirm
 home_buttons = {}                # Knopf-Rechtecke des Startbildschirms
 busy = False
@@ -139,9 +142,9 @@ SKILLS = {
         "ox": 0, "oy": 110, "shape": "circle", "unlocked": False, "repeatable": True, "level": 0, "max_level": 10, "edges": []
     },
     "rebirth": {
-        # Hauptknoten (Quadrat), beliebig oft kaufbar: jeder Kauf gibt 1 Rebirthtoken, der Preis verdoppelt sich
+        # Hauptknoten (Quadrat), beliebig oft kaufbar: jeder Kauf gibt 1 Rebirthtoken und setzt den Skill-Tree zurück
         "name": "Rebirth", "base_cost": 1000, "cost_scale": 2.0, "icon": "rebirth",
-        "desc": "Gibt dir 1 Rebirthtoken.",
+        "desc": "Gibt dir 1 Rebirthtoken und setzt den Skill-Tree zurück.",
         "ox": 110, "oy": 0, "shape": "square", "unlocked": False, "repeatable": True, "infinite": True,
         "level": 0, "max_level": 10 ** 9, "edges": []
     },
@@ -396,7 +399,7 @@ def draw_from_deck():
     percent_multiplier = 1.0 + (val_level * 0.1)
 
     earned = int(base_value * percent_multiplier)
-    money += earned
+    money = INFINITE_MONEY if admin_infinite_money else money + earned
     history.insert(0, (card, earned))
     del history[HIST_MAX:]
     return card
@@ -529,7 +532,6 @@ def draw_frame(planks):
         for i, pattern in enumerate(FADE_BANDS):
             c.create_polygon(*ring_points(stitch_geom(i * bw), stitch_geom((i + 1) * bw), step=4.0),
                              fill=pal["fill"], outline="", stipple=pattern, tags="frame")
-    c.create_text(bx, cy - 235 * s, text="FÄHIGKEITEN" if tree_mode == "skills" else "REBIRTH-TREE", fill=CREAM, font=font("Arial", 14, True), tags="frame")
 
 def draw_table():
     c = canvas
@@ -705,16 +707,16 @@ def draw_skill_tree():
 
             dx = cx_tgt - cx_src
             dy = cy_tgt - cy_src
-            if abs(dx) > abs(dy):
-                x1 = cx_src + (node_w if dx > 0 else -node_w)
+            if abs(dx) >= abs(dy):
+                x1 = cx_src + (node_w if dx >= 0 else -node_w)
                 y1 = cy_src
-                x2 = cx_tgt + (-node_w if dx > 0 else node_w)
+                x2 = cx_tgt + (-node_w if dx >= 0 else node_w)
                 y2 = cy_tgt
             else:
                 x1 = cx_src
-                y1 = cy_src + (node_w if dy > 0 else -node_w)
+                y1 = cy_src + (node_w if dy >= 0 else -node_w)
                 x2 = cx_tgt
-                y2 = cy_tgt + (-node_w if dy > 0 else node_w)
+                y2 = cy_tgt + (-node_w if dy >= 0 else node_w)
 
             edge_t = edge_anim[(sid, target_id)]
             if edge_t <= 0.001:
@@ -724,62 +726,21 @@ def draw_skill_tree():
             target_cost = get_skill_cost(t_data)
             maxed = t_data.get("repeatable") and t_data["level"] >= t_data.get("max_level", 999)
 
-            if maxed or (tgt_active and not t_data.get("repeatable")):
-                color_col = "#3182ce"
-            elif money >= target_cost:
-                color_col = "#48bb78"
-            else:
-                color_col = "#742a2a"
-
             color_t = color_anim[(sid, target_id)]
-            mid_y = (y1 + y2) / 2
-            path = [(x1, y1), (x1, mid_y), (x2, mid_y), (x2, y2)]
+            path = [(x1, y1), (x2, y2)]
+            line_w = max(2, int(4 * s))
 
-            draw_partial_path(c, path, edge_t, max(2, int(4 * s)), "#4a5568")
+            draw_partial_path(c, path, edge_t, line_w, "#4a5568")
             if src_active and color_t > 0.001:
-                draw_partial_path(c, path, min(edge_t, color_t), max(2, int(4 * s)), color_col)
-
-            num_segments = 1
-            current_lvl = 0
-            if t_data.get("repeatable") and t_data.get("infinite"):
-                num_segments = 1                                   # unbegrenzter Skill: ganze Linie blau, sobald gekauft
-                current_lvl = 1 if t_data.get("level", 0) > 0 else 0
-            elif t_data.get("repeatable"):
-                num_segments = t_data.get("max_level", 1)
-                current_lvl = t_data.get("level", 0)
-            elif tgt_active:
-                current_lvl = 1
-                num_segments = 1
-            else:
-                current_lvl = 0
-
-            if current_lvl > 0 and num_segments > 0 and edge_t >= 1.0 and color_t >= 1.0:
-                h1 = abs(mid_y - y1)
-                w_seg = abs(x2 - x1)
-                h2 = abs(y2 - mid_y)
-                total_len = h1 + w_seg + h2
-
-                if total_len > 0:
-                    seg_len = total_len / num_segments
-                    sign_y1 = 1 if mid_y >= y1 else -1
-                    sign_x = 1 if x2 >= x1 else -1
-                    sign_y2 = 1 if y2 >= mid_y else -1
-
-                    for i in range(current_lvl):
-                        d_start = i * seg_len
-                        d_end = (i + 1) * seg_len
-
-                        def get_coords(d):
-                            if d <= h1:
-                                return x1, y1 + sign_y1 * d
-                            elif d <= h1 + w_seg:
-                                return x1 + sign_x * (d - h1), mid_y
-                            else:
-                                return x2, mid_y + sign_y2 * (d - h1 - w_seg)
-
-                        sx_p, sy_p = get_coords(d_start)
-                        ex_p, ey_p = get_coords(d_end)
-                        c.create_line(sx_p, sy_p, ex_p, ey_p, width=max(2, int(4 * s)), fill="#3182ce", tags="skills")
+                active_frac = min(edge_t, color_t)
+                if maxed or (tgt_active and not t_data.get("repeatable")):
+                    draw_partial_path(c, path, active_frac, line_w, "#3182ce")
+                else:
+                    avail_col = "#48bb78" if money >= target_cost else "#742a2a"
+                    draw_partial_path(c, path, active_frac, line_w, avail_col)
+                    if t_data.get("repeatable") and not t_data.get("infinite") and t_data["level"] > 0:
+                        level_frac = min(active_frac, t_data["level"] / t_data["max_level"])
+                        draw_partial_path(c, path, level_frac, line_w, "#3182ce")
 
     for sid, data in SKILLS.items():
         x = bx + data["ox"] * s + px
@@ -841,7 +802,7 @@ def draw_skill_tree():
 
         if reachable and reach_done:
             name_label = data["name"]
-            c.create_text(x, y + current_node_w + 9 * s, text=name_label, fill=txt_col, font=font("Arial", 8, True), tags="skills")
+            c.create_text(x, y + current_node_w + 11 * s, text=name_label, fill=txt_col, font=font("Arial", 8, True), tags="skills")
 
             if not maxed and (not unlocked or data.get("repeatable")):
                 cost_txt = f"{current_cost / 100:.2f} €".replace(".", ",") if current_cost >= 100 else f"{current_cost} ct"
@@ -850,9 +811,9 @@ def draw_skill_tree():
                         cost_txt = f"{data['level']}x · {cost_txt}"
                     else:
                         cost_txt = f"{data['level']}/{data['max_level']} · {cost_txt}"
-                c.create_text(x, y + current_node_w + 20 * s, text=cost_txt, fill=sub_col, font=font("Arial", 7), tags="skills")
+                c.create_text(x, y + current_node_w + 24 * s, text=cost_txt, fill=sub_col, font=font("Arial", 7), tags="skills")
             elif maxed:
-                c.create_text(x, y + current_node_w + 20 * s, text="MAX", fill="#63b3ed", font=font("Arial", 7, True), tags="skills")
+                c.create_text(x, y + current_node_w + 24 * s, text="MAX", fill="#63b3ed", font=font("Arial", 7, True), tags="skills")
 
     if tooltip_active_skill and tooltip_active_skill in SKILLS and is_skill_reachable(tooltip_active_skill):
         d = SKILLS[tooltip_active_skill]
@@ -870,6 +831,12 @@ def draw_skill_tree():
         pass
     c.tag_raise("tooltip")
 
+def format_money_label(amount_ct):
+    if admin_infinite_money or amount_ct >= INFINITE_MONEY // 2:
+        return "Geld: ∞ €"
+    euro = f"{amount_ct / 100:.2f}".replace(".", ",")
+    return f"Geld: {euro} €"
+
 def draw_ui():
     if screen != "game":
         return
@@ -877,18 +844,10 @@ def draw_ui():
     w, h, s = layout["w"], layout["h"], layout["s"]
     c.delete("ui")
 
-    if current and is_skill_unlocked("unlock_deck") and not deck_unlocked_but_not_drawn:
-        rank, (_, name, _) = current
-        rank_label = FACE_CARD_NAMES.get(rank, rank)
-        title = "Joker" if rank == "JK" else f"{name} {rank_label}"
-        c.create_text(layout["cx"] + 1.5 * s, 43.5 * s, text=title, fill="#2e1a0c", font=font("Arial", 16, True), tags="ui")
-        c.create_text(layout["cx"], 42 * s, text=title, fill=CREAM, font=font("Arial", 16, True), tags="ui")
-    else:
-        text_msg = "Leere Matte" if not is_skill_unlocked("unlock_deck") else "Klicke zum Aufdecken!"
-        c.create_text(layout["cx"], 42 * s, text=text_msg, fill=CREAM, font=font("Arial", 14, True), tags="ui")
+    if is_skill_unlocked("unlock_deck") and deck_unlocked_but_not_drawn:
+        c.create_text(layout["cx"], 42 * s, text="Klicke zum Aufdecken!", fill=CREAM, font=font("Arial", 14, True), tags="ui")
 
-    euro = f"{money / 100:.2f}".replace(".", ",")
-    label = f"Geld: {euro} €"
+    label = format_money_label(money)
     fnt = font("Arial", 12, True)
     probe = c.create_text(0, 0, anchor="w", text=label, font=fnt)
     bb = c.bbox(probe)
@@ -1016,37 +975,38 @@ def draw_suit(c, sym, x, y, size, color, angle=0.0, tags="card"):
 
 # ---------------------------------------------------------------- Karten zeichnen
 def pile_layers(c, s, cx, cy):
-    """Die Karten des Stapels, die unter der obersten Karte hervorschauen."""
+    """Die restlichen Karten des Stapels. Von der Seite sieht man nur weiße Kanten (der weiße Rand der
+    Rückseite); sobald die oberste Karte sich wegdreht, liegt ihre rote Rückseite mit Muster offen."""
     cw, ch = CARD_W * s, CARD_H * s
+    inset = 9 * s                                        # etwas breiter als bei der obersten Karte: seitlich bleibt es weiß
     for i in range(3, 0, -1):
-        off_x, off_y = i * 2.5 * s, i * 3 * s
-        rounded(c, cx - cw / 2 + off_x, cy - ch / 2 + off_y, cx + cw / 2 + off_x, cy + ch / 2 + off_y,
-                18 * s, fill="#d93838", outline="#7a1212", width=max(1, int(s)), tags="card")
+        ox, oy = cx + i * 2.5 * s, cy + i * 3 * s
+        x0, x1, y0, y1 = ox - cw / 2, ox + cw / 2, oy - ch / 2, oy + ch / 2
+        rounded(c, x0, y0, x1, y1, 18 * s, fill="#ffffff", outline="#8c8c8c", width=max(1, int(s)), tags="card")
+        rounded(c, x0 + inset, y0 + inset, x1 - inset, y1 - inset, 12 * s, fill="#a31c1c", outline="#7a1212",
+                width=max(1, int(2 * s)), tags="card")
+        hw, hh = cw * 0.25, ch * 0.25
+        c.create_polygon(ox, oy - hh, ox + hw, oy, ox, oy + hh, ox - hw, oy, fill="#d93838", outline="#e6a1a1",
+                         width=max(1, int(s)), tags="card")
 
-def draw_back_card(c, s, cx, cy, sx=1.0, shadow=True):
+def draw_back_card(c, s, cx, cy, sx=1.0):
     """Verdeckte Karte (Rückseite). sx < 1 staucht sie für das Umdrehen."""
     cw, ch = CARD_W * s, CARD_H * s
     w = cw * max(sx, 0.02)
     x0, x1, y0, y1 = cx - w / 2, cx + w / 2, cy - ch / 2, cy + ch / 2
-    off = 6 * s
-    if shadow:
-        rounded(c, x0 + off, y0 + off * 1.3, x1 + off, y1 + off * 1.3, 18 * s, fill="#124a24", outline="", tags="card")
-    rounded(c, x0, y0, x1, y1, 18 * s, fill="#ffffff", outline="#222222", width=max(1, int(2 * s)), tags="card")
+    rounded(c, x0, y0, x1, y1, 18 * s, fill="#ffffff", outline="#8c8c8c", width=max(1, int(2 * s)), tags="card")
     if w > 20 * s:
         inset = 8 * s
         rounded(c, x0 + inset, y0 + inset, x1 - inset, y1 - inset, 12 * s, fill="#a31c1c", outline="#7a1212", width=max(1, int(2 * s)), tags="card")
         hw, hh = w * 0.25, ch * 0.25
         c.create_polygon(cx, cy - hh, cx + hw, cy, cx, cy + hh, cx - hw, cy, fill="#d93838", outline="#e6a1a1", width=max(1, int(s)), tags="card")
 
-def draw_face_card(c, s, card, cx, cy, sx=1.0, blank=False, shadow=True):
+def draw_face_card(c, s, card, cx, cy, sx=1.0, blank=False):
     """Aufgedeckte Karte mit Mittelpunkt (cx, cy). blank = nur weiße Fläche (beim Umdrehen)."""
     cw, ch = CARD_W * s, CARD_H * s
     w = cw * max(sx, 0.02)
     x0, x1, y0, y1 = cx - w / 2, cx + w / 2, cy - ch / 2, cy + ch / 2
-    off = 6 * s
-    if shadow:
-        rounded(c, x0 + off, y0 + off * 1.3, x1 + off, y1 + off * 1.3, 18 * s, fill="#124a24", outline="", tags="card")
-    rounded(c, x0, y0, x1, y1, 18 * s, fill="#ffffff", outline="#222222", width=max(1, int(2 * s)), tags="card")
+    rounded(c, x0, y0, x1, y1, 18 * s, fill="#ffffff", outline="#8c8c8c", width=max(1, int(2 * s)), tags="card")
     if blank or card is None:
         return
 
@@ -1163,11 +1123,98 @@ def draw_pause_button(height):
         for sgn in (-1, 1):
             c.create_rectangle(bx + sgn * u * 0.5 - u * 0.25, ym - u, bx + sgn * u * 0.5 + u * 0.25, ym + u, fill=sym_col, outline="", tags="ui")
 
+def close_code_dialog():
+    global code_dialog
+    if code_dialog is None:
+        return
+    win = code_dialog.get("win")
+    code_dialog = None
+    if win is not None:
+        try:
+            win.destroy()
+        except tk.TclError:
+            pass
+    root.focus_set()
+
+def apply_code(raw):
+    """Verarbeitet eingegebene Codes."""
+    global money, admin_infinite_money
+    code = raw.strip().upper()
+    if not code:
+        return False, "Bitte einen Code eingeben."
+    if code == "ADMIN_01102011":
+        admin_infinite_money = True
+        money = INFINITE_MONEY
+        return True, "Unendliches Geld aktiviert (bleibt nach Rebirth)!"
+    return False, f"Unbekannter Code: {code}"
+
+def open_code_dialog():
+    global code_dialog
+    if code_dialog is not None:
+        try:
+            code_dialog["win"].lift()
+            code_dialog["entry"].focus_set()
+            return
+        except tk.TclError:
+            code_dialog = None
+
+    win = tk.Toplevel(root)
+    win.title("Code eingeben")
+    win.configure(bg="#4a2a12")
+    win.resizable(False, False)
+    win.transient(root)
+    win.grab_set()
+
+    dw, dh = 310, 155
+    rx, ry = root.winfo_rootx(), root.winfo_rooty()
+    rw, rh = root.winfo_width(), root.winfo_height()
+    win.geometry(f"{dw}x{dh}+{rx + (rw - dw) // 2}+{ry + (rh - dh) // 2}")
+
+    tk.Label(win, text="Code eingeben", bg="#4a2a12", fg=CREAM,
+             font=("Georgia", 15, "bold")).pack(pady=(14, 6))
+
+    entry = tk.Entry(win, width=22, justify="center", bg="#2e1a0c", fg=CREAM,
+                     insertbackground=CREAM, relief="flat", font=("Arial", 12, "bold"),
+                     highlightthickness=2, highlightbackground="#c9a064", highlightcolor="#f2c75a")
+    entry.pack(pady=4, ipady=3)
+    entry.focus_set()
+
+    status_var = tk.StringVar(value="")
+    status_lbl = tk.Label(win, textvariable=status_var, bg="#4a2a12", fg="#f2c75a",
+                          font=("Arial", 9, "bold"))
+    status_lbl.pack(pady=(2, 4))
+
+    def submit(event=None):
+        ok, msg = apply_code(entry.get())
+        status_lbl.config(fg="#68d391" if ok else "#ff9a8a")
+        status_var.set(msg)
+        if ok:
+            redraw_all()
+            save_game()
+            win.after(600, close_code_dialog)
+        else:
+            entry.select_range(0, "end")
+            entry.focus_set()
+
+    btn_row = tk.Frame(win, bg="#4a2a12")
+    btn_row.pack(pady=(2, 10))
+    tk.Button(btn_row, text="Bestätigen", command=submit, bg="#6b3e1d", fg=CREAM,
+              activebackground="#8a5a2b", activeforeground=CREAM, relief="flat",
+              font=("Arial", 10, "bold"), padx=12, pady=3).pack(side="left", padx=6)
+    tk.Button(btn_row, text="Abbrechen", command=close_code_dialog, bg="#4a2a12", fg="#c9a064",
+              activebackground="#6b3e1d", activeforeground=CREAM, relief="flat",
+              font=("Arial", 10, "bold"), padx=12, pady=3).pack(side="left", padx=6)
+
+    entry.bind("<Return>", submit)
+    win.bind("<Escape>", lambda e: close_code_dialog())
+    win.protocol("WM_DELETE_WINDOW", close_code_dialog)
+    code_dialog = {"win": win, "entry": entry}
+
 def draw_pause_banner():
     global pause_menu_buttons
     c, w, h, s = canvas, layout["w"], layout["h"], layout["s"]
     mx, my = w / 2, h / 2
-    bw, bh = 340 * s, 150 * s
+    bw, bh = 340 * s, 188 * s
     x0, y0, x1, y1 = mx - bw / 2, my - bh / 2, mx + bw / 2, my + bh / 2
 
     rounded(c, x0 + 5 * s, y0 + 6 * s, x1 + 5 * s, y1 + 6 * s, 16 * s, fill="#2e1a0c", outline="", tags=("ui", "pause"))
@@ -1178,14 +1225,19 @@ def draw_pause_banner():
     c.create_text(mx, y0 + 22 * s, text="Pausiert", fill=CREAM, font=("Georgia", max(10, int(24 * s)), "bold"), tags=("ui", "pause"))
 
     pause_menu_buttons = {}
-    btn_w, btn_h = 260 * s, 32 * s
+    btn_w, btn_h = 260 * s, 30 * s
 
-    bx1, by1 = mx - btn_w / 2, y0 + 52 * s
+    bx1, by1 = mx - btn_w / 2, y0 + 50 * s
     rounded(c, bx1, by1, bx1 + btn_w, by1 + btn_h, 8 * s, fill="#4a2a12", outline="#c9a064", width=2, tags=("ui", "pause"))
     c.create_text(mx, by1 + btn_h / 2, text="Weiter spielen", fill=CREAM, font=font("Arial", 11, True), tags=("ui", "pause"))
     pause_menu_buttons["resume"] = (bx1, by1, bx1 + btn_w, by1 + btn_h)
 
-    bx2, by2 = mx - btn_w / 2, y0 + 94 * s
+    bxc, byc = mx - btn_w / 2, y0 + 88 * s
+    rounded(c, bxc, byc, bxc + btn_w, byc + btn_h, 8 * s, fill="#4a2a12", outline="#c9a064", width=2, tags=("ui", "pause"))
+    c.create_text(mx, byc + btn_h / 2, text="Code", fill=CREAM, font=font("Arial", 11, True), tags=("ui", "pause"))
+    pause_menu_buttons["code"] = (bxc, byc, bxc + btn_w, byc + btn_h)
+
+    bx2, by2 = mx - btn_w / 2, y0 + 126 * s
     rounded(c, bx2, by2, bx2 + btn_w, by2 + btn_h, 8 * s, fill="#4a2a12", outline="#c9a064", width=2, tags=("ui", "pause"))
     c.create_text(mx, by2 + btn_h / 2, text="Zum Hauptmenü", fill=CREAM, font=font("Arial", 11, True), tags=("ui", "pause"))
     pause_menu_buttons["home"] = (bx2, by2, bx2 + btn_w, by2 + btn_h)
@@ -1198,6 +1250,8 @@ def toggle_pause(event=None):
     if screen != "game":
         return
     paused = not paused
+    if not paused:
+        close_code_dialog()
     draw_ui()
     canvas.tag_raise("pause")
 
@@ -1322,7 +1376,8 @@ def log_error(exc_type, exc, tb):
 
 def snapshot():
     return {
-        "money": money,
+        "money": INFINITE_MONEY if admin_infinite_money else money,
+        "admin_infinite_money": admin_infinite_money,
         "skills": {sid: {"unlocked": d["unlocked"], "level": d.get("level", 0)} for sid, d in SKILLS.items()},
         "current": current,
         "tokens": rebirth_tokens,
@@ -1346,7 +1401,8 @@ def sync_animations():
 
 def reset_state():
     global money, current, deck, deck_unlocked_but_not_drawn, target_hovered_skill, tooltip_active_skill, draw_cd_left
-    global rebirth_tokens, tree_mode
+    global rebirth_tokens, tree_mode, admin_infinite_money
+    admin_infinite_money = False
     rebirth_tokens = 0
     tree_mode = "skills"
     money = 10
@@ -1366,9 +1422,30 @@ def reset_state():
     tooltip_active_skill = None
     sync_animations()
 
+def reset_skill_tree_on_rebirth():
+    """Setzt den gesamten Skill-Tree und das Kartendeck bei einem Rebirth zurück."""
+    global money, current, deck, deck_unlocked_but_not_drawn, target_hovered_skill, tooltip_active_skill, draw_cd_left
+    money = INFINITE_MONEY if admin_infinite_money else 10
+    draw_cd_left = 0.0
+    current = None
+    deck = []
+    history.clear()
+    deck_unlocked_but_not_drawn = True
+    for d in SKILLS.values():
+        d["unlocked"] = False
+        if d.get("repeatable"):
+            d["level"] = 0
+    tree_pan["x"] = tree_pan["y"] = 0.0
+    for sid in hover_progress:
+        hover_progress[sid] = 0.0
+    target_hovered_skill = None
+    tooltip_active_skill = None
+    sync_animations()
+
 def apply_snapshot(data):
-    global money, current, deck_unlocked_but_not_drawn, rebirth_tokens
-    money = int(data["money"])
+    global money, current, deck_unlocked_but_not_drawn, rebirth_tokens, admin_infinite_money
+    admin_infinite_money = bool(data.get("admin_infinite_money", False))
+    money = INFINITE_MONEY if admin_infinite_money else int(data["money"])
     rebirth_tokens = max(0, int(data.get("tokens", 0)))
     for sid, saved in data.get("skills", {}).items():
         if sid in SKILLS:
@@ -1398,11 +1475,12 @@ def slot_info(i):
     if not data:
         return None
     try:
-        euro = f"{int(data['money']) / 100:.2f}".replace(".", ",")
+        is_inf = bool(data.get("admin_infinite_money", False)) or int(data["money"]) >= INFINITE_MONEY // 2
+        geld_txt = "∞ €" if is_inf else f"{int(data['money']) / 100:.2f}".replace(".", ",") + " €"
         # nur Fähigkeiten zählen, die es im Spiel noch gibt
         n = sum(1 for sid, d in data.get("skills", {}).items()
                 if sid in SKILLS and (d.get("unlocked") or d.get("level", 0) > 0))
-        return f"{euro} €  ·  {n} Fähigkeiten"
+        return f"{geld_txt}  ·  {n} Fähigkeiten"
     except (KeyError, ValueError, TypeError, AttributeError):
         return "beschädigter Spielstand"
 
@@ -1426,6 +1504,7 @@ def autosave():
     root.after(5000, autosave)
 
 def quit_app(event=None):
+    close_code_dialog()
     if screen == "game":
         save_game()
     root.destroy()
@@ -1489,6 +1568,7 @@ HOME_MAT = (540, 430)
 
 def set_screen(name):
     global screen, home_hover, confirm_delete, cursor_state
+    close_code_dialog()
     cursor_state = ""
     finish_rename(True)
     screen = name
@@ -1637,6 +1717,7 @@ def home_click(event):
 def go_home(event=None):
     if screen == "home" or renaming is not None:
         return
+    close_code_dialog()
     if screen == "game":
         save_game()
     set_screen("home")
@@ -1681,11 +1762,12 @@ def on_mouse_move(event):
     over = pause_hit(event.x, event.y)
     over_swap = swap_hit(event.x, event.y) and not paused
     over_card = (not paused) and is_skill_unlocked("unlock_deck") and card_hit(event.x, event.y)
+    over_pause_btn = paused and any(x0 <= event.x <= x1 and y0 <= event.y <= y1 for x0, y0, x1, y1 in pause_menu_buttons.values())
     if over != pause_hover or over_swap != swap_hover:
         pause_hover = over
         swap_hover = over_swap
         draw_ui()
-    want = "hand2" if (over or over_swap or over_card) else ""
+    want = "hand2" if (over or over_swap or over_card or over_pause_btn) else ""
     if want != cursor_state:                      # Hand-Zeiger nur über klickbaren Dingen
         cursor_state = want
         canvas.config(cursor=want)
@@ -1853,6 +1935,8 @@ def handle_click(event):
             if x0 <= event.x <= x1 and y0 <= event.y <= y1:
                 if btn_name == "resume":
                     toggle_pause()
+                elif btn_name == "code":
+                    open_code_dialog()
                 elif btn_name == "home":
                     go_home()
         return
@@ -1887,7 +1971,18 @@ def handle_click(event):
                 current_cost = get_skill_cost(data)
 
                 if reachable and money >= current_cost:
-                    money -= current_cost
+                    if sid == "rebirth":
+                        rebirth_tokens += 1
+                        reset_skill_tree_on_rebirth()
+                        redraw_all()
+                        kick_anim()
+                        save_game()
+                        return
+
+                    if admin_infinite_money:
+                        money = INFINITE_MONEY
+                    else:
+                        money -= current_cost
                     if data.get("repeatable"):
                         data["level"] += 1
                     else:
@@ -1900,8 +1995,6 @@ def handle_click(event):
                     elif sid == "high_cards":
                         new_deck()
                         start_cooldown()
-                    elif sid == "rebirth":
-                        rebirth_tokens += 1
 
                     redraw_all()
                     kick_anim()
