@@ -5,6 +5,7 @@ Gesperrte Skills verbergen Namen/Preis und vergrößern sich nicht beim Hovern.
 Ordnerstruktur:
     game/scripts/card_cremental.py   = dieses Script
     game/files/music.mp3             = Hintergrundmusik (Endlosschleife)
+    game/files/card.wav              = Kartenzieh-Sound
     game/files/ccicon.ico            = Fenster-Icon
     game/readme.md
 
@@ -41,6 +42,11 @@ import tempfile
 import time
 import traceback
 import tkinter as tk
+
+try:
+    import winsound              # Windows-eigener Sound (für den Kartenzieh-Sound)
+except ImportError:
+    winsound = None
 
 BASE_W, BASE_H = 980, 560        # Entwurfsgröße (drei Matten nebeneinander)
 CARD_W, CARD_H = 240, 336        # Kartengröße
@@ -207,6 +213,21 @@ def stop_music():
         music_open = False
         _mci(f"stop {MUSIC_ALIAS}")
         _mci(f"close {MUSIC_ALIAS}")
+
+# ---------------------------------------------------------------- Kartenzieh-Sound
+CARD_SOUND = "card.wav"          # liegt in game/files/
+
+def play_card_sound():
+    """Spielt den Kartenzieh-Sound (asynchron, die Musik läuft ungestört weiter)."""
+    if winsound is None:
+        return
+    path = resource_path(CARD_SOUND)
+    if not os.path.exists(path):
+        return
+    try:
+        winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+    except Exception:
+        pass
 
 # ---------------------------------------------------------------- Fenster & Icon
 root = tk.Tk()
@@ -1894,6 +1915,7 @@ def next_card(event=None):
         return
 
     busy = True
+    play_card_sound()
     draw_cd_total = float(draw_cooldown_ms())
     draw_cd_left = draw_cd_total                # Zieh-Cooldown startet mit jeder Karte
     if deck_unlocked_but_not_drawn:
