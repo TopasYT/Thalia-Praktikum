@@ -4,9 +4,11 @@ Gesperrte Skills verbergen Namen/Preis und vergrößern sich nicht beim Hovern.
 
 Ordnerstruktur:
     game/scripts/card_cremental.py   = dieses Script
-    game/files/music.mp3             = Hintergrundmusik (Endlosschleife)
+    game/files/m1.mp3 .. m5.mp3      = Hintergrundmusik (zufällige Reihenfolge, kein Lied doppelt hintereinander)
     game/files/card.wav              = Kartenzieh-Sound
-    game/files/ccicon.ico            = Fenster-Icon
+    game/files/unlock.wav (oder .mp3) = Sound beim Kaufen im Skill-Tree
+    game/files/flash.mp3             = Sound beim Wechsel zwischen den Skill-Trees (Flash)
+    game/files/icon.ico              = Fenster-Icon
     game/readme.md
 
 Bedienung:
@@ -15,7 +17,7 @@ Bedienung:
                      Rechtsklick auf einen Slot = umbenennen (Enter = übernehmen, Esc = abbrechen)
     Gespeichert wird automatisch (alle 5 Sekunden, bei jedem Kauf, beim Zurückgehen und Beenden)
     Roter Knopf oben rechts         = Pause anhalten / fortsetzen (hält Ziehen und Kaufen an)
-    Buttons im Pausenmenü         = Weiter spielen, Code eingeben, Zum Hauptmenü
+    Buttons im Pausenmenü         = Weiter spielen, Code eingeben, Settings, Zum Hauptmenü
     Klick auf die Karte             = nächste Karte ziehen / aufdecken (nur wenn die Maus über der Karte ist;
                                       danach 2 Sekunden Zieh-Cooldown, per Skill bis auf 1 Sekunde)
     Schmale gelbe Matte in der Mitte = Liste der letzten Züge (neuester oben)
@@ -42,6 +44,12 @@ import tempfile
 import time
 import traceback
 import tkinter as tk
+try:
+    from PIL import Image, ImageDraw, ImageFilter, ImageTk
+    PIL_OK = True
+except ImportError:
+    Image = ImageDraw = ImageFilter = ImageTk = None
+    PIL_OK = False
 
 try:
     import winsound              # Windows-eigener Sound (für den Kartenzieh-Sound)
@@ -96,6 +104,9 @@ cursor_state = ""                # aktueller Mauszeiger auf der Spielfläche ("h
 swap_angle = 0.0                 # aktuelle Drehung des Symbols im Wechsel-Knopf (Grad)
 swap_job = None                  # laufende Dreh-Animation
 swap_btn = {"x": -100.0, "y": -100.0, "r": 0.0}   # Lage des Wechsel-Knopfs
+MAT_SWAP_FRAMES = 22             # Dauer der Matten-Wechsel-Animation in Frames (~0,35 s)
+mat_swap_anim = {"active": False, "frame": 0, "from_mode": "skills", "to_mode": "skills"}
+mat_swap_job = None
 history = []                     # letzte Züge: (Karte, Ertrag in ct), neuester zuerst
 money = 10                       # Startkapital: exakt 10 ct
 screen = "home"                  # "home" = Startbildschirm, "slots" = Slot-Auswahl, "credits" = Credits, "game" = Spiel
@@ -104,6 +115,9 @@ pause_hover = False              # Maus über dem Pause-Knopf?
 pause_btn = {"x": -100.0, "y": -100.0, "r": 0.0}   # Lage des Pause-Knopfs
 pause_menu_buttons = {}          # Klick-Bereiche im Pausen-Banner
 code_dialog = None               # offenes Eingabefenster für Codes
+settings_dialog = None           # offenes Einstellungsfenster (Musik & SFX)
+music_volume = 0.5               # Hintergrundmusik-Lautstärke (0.0 .. 1.0, Standard mittig = 0.5)
+sfx_volume = 0.5                 # Soundeffekt-Lautstärke (0.0 .. 1.0, Standard mittig = 0.5)
 home_hover = None                # Knopf unter der Maus auf dem Startbildschirm
 home_buttons = {}                # Knopf-Rechtecke des Startbildschirms
 busy = False
@@ -172,9 +186,13 @@ def resource_path(relative_path):
     return os.path.normpath(os.path.join(base, "..", "files", relative_path))
 
 # ---------------------------------------------------------------- Hintergrundmusik (Loop)
-MUSIC_FILE = "music.mp3"         # liegt in game/files/ (mp3 oder wav)
+MUSIC_FILES = ["m1.mp3", "m2.mp3", "m3.mp3", "m4.mp3", "m5.mp3"]   # liegen in game/files/ (mp3 oder wav)
 MUSIC_ALIAS = "ccmusic"
 music_open = False
+music_recent = []                # zuletzt gespielte Lieder (neuestes hinten), höchstens 2
+MUSIC_FADE_IN_MS = 3000          # Dauer des sanften Einblendens der Musik beim Start
+MUSIC_FADE_STEP_MS = 50
+music_fade = 1.0                 # 0..1, Faktor auf die Musiklautstärke während des Einblendens
 
 def _mci(cmd):
     """Schickt einen MCI-Befehl (Windows). Gibt (ok, Antworttext) zurück."""
@@ -185,30 +203,108 @@ def _mci(cmd):
     except Exception:
         return False, ""
 
-def start_music():
-    global music_open
-    path = resource_path(MUSIC_FILE)
-    if not os.path.exists(path):
+MUSIC_BASE_SCALE = 0.65          # Hintergrundmusik von Grund aus etwas leiser bei gleicher Reglerposition
+SFX_BASE_BOOST = 1.45            # Soundeffekte von Grund aus etwas lauter bei gleicher Reglerposition
+UNLOCK_EXTRA_MULT = 2.0          # Unlock-Sound zusätzlich doppelt so laut wie Basis-SFX
+
+def effective_music_gain():
+    return max(0.0, min(1.0, music_volume * MUSIC_BASE_SCALE))
+
+def effective_sfx_gain(mult=1.0):
+    if sfx_volume <= 0.001:
+        return 0.0
+    return max(0.0, min(1.0, sfx_volume * SFX_BASE_BOOST * mult))
+
+def apply_music_volume():
+    """Setzt die Lautstärke für die Hintergrundmusik (0..1000 im MCI)."""
+    if not music_open:
         return
+    vol = max(0, min(1000, int(round(effective_music_gain() * music_fade * 1000))))
+    _mci(f"setaudio {MUSIC_ALIAS} volume to {vol}")
+
+def music_fade_step(elapsed=0):
+    """Blendet die Musik von 0 auf die eingestellte Lautstärke ein (der Lautstärkeregler wirkt dabei weiter)."""
+    global music_fade
+    if not music_open:
+        return
+    u = min(1.0, elapsed / float(MUSIC_FADE_IN_MS))
+    music_fade = u * u                  # quadratisch: klingt gleichmäßiger als linear, da das Ohr leise Töne stärker wahrnimmt
+    apply_music_volume()
+    if u < 1.0:
+        root.after(MUSIC_FADE_STEP_MS, music_fade_step, elapsed + MUSIC_FADE_STEP_MS)
+
+def set_music_volume(val):
+    global music_volume
+    music_volume = max(0.0, min(1.0, float(val)))
+    apply_music_volume()
+
+def set_sfx_volume(val):
+    global sfx_volume
+    sfx_volume = max(0.0, min(1.0, float(val)))
+    vol = max(0, min(1000, int(round(effective_sfx_gain(UNLOCK_EXTRA_MULT) * 1000))))
+    _mci(f"setaudio {UNLOCK_ALIAS} volume to {vol}")
+    fvol = max(0, min(1000, int(round(effective_sfx_gain(1.35) * 1000))))
+    _mci(f"setaudio {FLASH_ALIAS} volume to {fvol}")
+
+def pick_next_track():
+    """Wählt zufällig das nächste Lied. Die letzten beiden Lieder sind gesperrt, damit weder dasselbe
+    Lied zweimal hintereinander (A-A) noch vor und nach einem anderen Lied (A-B-A) läuft.
+    Gibt es zu wenige Lieder, wird nur noch das letzte (bzw. gar keins) gesperrt."""
+    tracks = [f for f in MUSIC_FILES if os.path.exists(resource_path(f))]
+    if not tracks:
+        return None
+    for blocked in (music_recent[-2:], music_recent[-1:], []):
+        choices = [f for f in tracks if f not in blocked]
+        if choices:
+            break
+    track = random.choice(choices)
+    music_recent.append(track)
+    del music_recent[:-2]
+    return track
+
+def play_track(track):
+    """Schließt das bisherige Lied, öffnet das neue unter MUSIC_ALIAS und spielt es ab."""
+    global music_open
+    if music_open:
+        _mci(f"close {MUSIC_ALIAS}")
+        music_open = False
+    path = resource_path(track)
     kind = "waveaudio" if path.lower().endswith(".wav") else "mpegvideo"
     ok, _ = _mci(f'open "{path}" type {kind} alias {MUSIC_ALIAS}')
     if not ok:
-        return
+        return False
     music_open = True
+    apply_music_volume()
     _mci(f"play {MUSIC_ALIAS} from 0")
+    return True
+
+def start_music():
+    global music_fade
+    track = pick_next_track()
+    if track is None:
+        return
+    music_fade = 0.0                    # startet stumm ...
+    if not play_track(track):
+        return
+    music_fade_step(0)                  # ... und blendet sanft ein
     root.after(1000, music_loop_check)
 
 def music_loop_check():
-    """Startet die Musik neu, sobald sie zu Ende ist (Endlosschleife)."""
+    """Startet ein zufälliges neues Lied, sobald das aktuelle zu Ende ist."""
     if not music_open:
         return
     ok, mode = _mci(f"status {MUSIC_ALIAS} mode")
     if ok and mode == "stopped":
-        _mci(f"play {MUSIC_ALIAS} from 0")
+        track = pick_next_track()
+        if track is None or not play_track(track):
+            return
     root.after(1000, music_loop_check)
 
 def stop_music():
-    global music_open
+    global music_open, flash_open
+    _mci(f"close {UNLOCK_ALIAS}")
+    _mci(f"close {FLASH_ALIAS}")
+    flash_open = False
     if music_open:
         music_open = False
         _mci(f"stop {MUSIC_ALIAS}")
@@ -219,7 +315,7 @@ CARD_SOUND = "card.wav"          # liegt in game/files/
 
 def play_card_sound():
     """Spielt den Kartenzieh-Sound (asynchron, die Musik läuft ungestört weiter)."""
-    if winsound is None:
+    if winsound is None or effective_sfx_gain() <= 0.001:
         return
     path = resource_path(CARD_SOUND)
     if not os.path.exists(path):
@@ -229,6 +325,58 @@ def play_card_sound():
     except Exception:
         pass
 
+# ---------------------------------------------------------------- Unlock-Sound (Skill-Tree)
+UNLOCK_SOUND_CANDIDATES = ("unlock.wav", "unlock.mp3")   # liegt in game/files/ (wav oder mp3)
+UNLOCK_ALIAS = "ccunlock"
+
+def play_unlock_sound():
+    """Spielt den Unlock-Sound bei jedem erfolgreichen Kauf im Skill-Tree (überlagert die Musik)."""
+    gain = effective_sfx_gain(UNLOCK_EXTRA_MULT)
+    if gain <= 0.001:
+        return
+    path = None
+    for name in UNLOCK_SOUND_CANDIDATES:
+        candidate = resource_path(name)
+        if os.path.exists(candidate):
+            path = candidate
+            break
+    if path is None:
+        return
+    _mci(f"close {UNLOCK_ALIAS}")                          # vorherigen Sound beenden, falls er noch läuft
+    kind = "waveaudio" if path.lower().endswith(".wav") else "mpegvideo"
+    ok, _ = _mci(f'open "{path}" type {kind} alias {UNLOCK_ALIAS}')
+    if ok:
+        vol = max(0, min(1000, int(round(gain * 1000))))
+        _mci(f"setaudio {UNLOCK_ALIAS} volume to {vol}")
+        _mci(f"play {UNLOCK_ALIAS} from 0")
+
+# ---------------------------------------------------------------- Flash-Soundeffekt beim Mattenwechsel (files/flash.mp3)
+FLASH_SOUND_CANDIDATES = ("flash.mp3", "flash.wav")
+FLASH_ALIAS = "ccflash"
+flash_open = False
+
+def open_flash_sound():
+    """Öffnet files/flash.mp3 einmalig vorab, damit der Sound ohne Verzögerung mit dem Flash startet."""
+    global flash_open
+    if flash_open:
+        return True
+    for name in FLASH_SOUND_CANDIDATES:
+        path = resource_path(name)
+        if os.path.exists(path):
+            kind = "waveaudio" if path.lower().endswith(".wav") else "mpegvideo"
+            flash_open, _ = _mci(f'open "{path}" type {kind} alias {FLASH_ALIAS}')
+            return flash_open
+    return False
+
+def play_flash_sound():
+    """Spielt während der Flash-Animation beim Mattenwechsel files/flash.mp3 ab (überlagert die Musik)."""
+    gain = effective_sfx_gain(1.35)
+    if gain <= 0.001 or not open_flash_sound():
+        return
+    vol = max(0, min(1000, int(round(gain * 1000))))
+    _mci(f"setaudio {FLASH_ALIAS} volume to {vol}")
+    _mci(f"play {FLASH_ALIAS} from 0")              # startet auch neu, falls der Sound noch läuft
+
 # ---------------------------------------------------------------- Fenster & Icon
 root = tk.Tk()
 root.title("Card Cremental - Hidden Locked Skills Edition")
@@ -237,7 +385,7 @@ root.minsize(520, 380)
 root.configure(bg="#4a2a12")
 
 try:
-    root.iconbitmap(resource_path("ccicon.ico"))
+    root.iconbitmap(resource_path("icon.ico"))
 except Exception:
     pass
 
@@ -371,7 +519,35 @@ TREE_PALETTES = {
     "rebirth": {"fill": "#5b2a8c", "border": "#33174f", "specks": ["#6a37a0", "#4c2377", "#58288a"], "stitch": "#b58de6"},
 }
 
+def _hex_to_rgb(h):
+    h = h.lstrip("#")
+    return tuple(int(h[i:i+2], 16) for i in (0, 2, 4))
+
+def _rgb_to_hex(rgb):
+    return "#{:02x}{:02x}{:02x}".format(
+        max(0, min(255, int(round(rgb[0])))),
+        max(0, min(255, int(round(rgb[1])))),
+        max(0, min(255, int(round(rgb[2])))),
+    )
+
+def _lerp_hex(c1, c2, t):
+    r1, g1, b1 = _hex_to_rgb(c1)
+    r2, g2, b2 = _hex_to_rgb(c2)
+    return _rgb_to_hex((r1 + (r2 - r1) * t, g1 + (g2 - g1) * t, b1 + (b2 - b1) * t))
+
+def mat_swap_progress():
+    """Gibt (t_raw, t_ease, from_mode, to_mode) zurück."""
+    if not mat_swap_anim["active"]:
+        return 1.0, 1.0, tree_mode, tree_mode
+    t = min(1.0, max(0.0, mat_swap_anim["frame"] / float(MAT_SWAP_FRAMES)))
+    ease = 1.0 - (1.0 - t) ** 3
+    return t, ease, mat_swap_anim["from_mode"], mat_swap_anim["to_mode"]
+
 def tree_palette():
+    # Rand wechselt zusammen mit der Matte zur Mitte des Flashs (t_raw >= 0.5) auf die Zielfarbe
+    if mat_swap_anim["active"]:
+        t_raw, _, from_mode, to_mode = mat_swap_progress()
+        return TREE_PALETTES[to_mode if t_raw >= 0.5 else from_mode]
     return TREE_PALETTES[tree_mode]
 STITCH_INSET = 10
 FADE_BANDS = ["gray75", "gray50", "gray25", "gray12"]
@@ -606,19 +782,116 @@ def draw_frame(planks):
             c.create_polygon(*ring_points(stitch_geom(i * bw), stitch_geom((i + 1) * bw), step=4.0),
                              fill=pal["fill"], outline="", stipple=pattern, tags="frame")
 
+
+_mat_flash_photo = None
+_mat_flash_cache = {"key": None, "mask": None, "color": None}
+
+MAT_FLASH_PEAK_ALPHA = 225       # maximale Deckkraft des Flashs (0-255)
+MAT_FLASH_RISE = 0.45            # bis hierhin (Anteil der Animation) blendet der Flash ein ...
+MAT_FLASH_HOLD_END = 0.55        # ... hält kurz voll (Tree-Wechsel bei 0.5) und blendet danach aus
+
+def _smootherstep(u):
+    u = min(1.0, max(0.0, u))
+    return u * u * u * (u * (u * 6 - 15) + 10)
+
+def mat_flash_strength(t_raw):
+    """Weiche Glockenkurve: sanft ein, kurzes Halten um die Mitte, sanft aus."""
+    if t_raw < MAT_FLASH_RISE:
+        return _smootherstep(t_raw / MAT_FLASH_RISE)
+    if t_raw <= MAT_FLASH_HOLD_END:
+        return 1.0
+    return 1.0 - _smootherstep((t_raw - MAT_FLASH_HOLD_END) / (1.0 - MAT_FLASH_HOLD_END))
+
+def _pil_rounded_rect(draw, x0, y0, x1, y1, r, fill=None, outline=None, width=1):
+    r = max(1, min(r, (x1 - x0) / 2, (y1 - y0) / 2))
+    if fill:
+        draw.rounded_rectangle([x0, y0, x1, y1], radius=r, fill=fill)
+    if outline:
+        draw.rounded_rectangle([x0, y0, x1, y1], radius=r, outline=outline, width=max(1, int(round(width))))
+
+def draw_mat_flash_overlay(t_raw, to_mode):
+    """Weiß-lila/blaues Flash-Überblenden über die Matte, das danach wegblendet und den anderen Tree freigibt."""
+    global _mat_flash_photo
+    c = canvas
+    s, bx, cy = layout["s"], layout["bx"], layout["cy"]
+    mw, mh = MAT_W * s, MAT_H * s
+
+    strength = mat_flash_strength(t_raw)
+    alpha = int(max(0, min(255, round(strength * MAT_FLASH_PEAK_ALPHA))))
+    if alpha <= 0:
+        _mat_flash_photo = None
+        return
+
+    # Weiß gemischt mit Lila (bei Rebirth) oder Blau (bei Skills)
+    tint_rgb = (182, 118, 255) if to_mode == "rebirth" else (110, 175, 255)
+    flash_hex = _lerp_hex("#ffffff", _rgb_to_hex(tint_rgb), 0.38)
+    flash_rgb = _hex_to_rgb(flash_hex)
+
+    if not PIL_OK:
+        # Fallback ohne Pillow (PIL): abgerundetes Polygon mit Stipple-Abstufung
+        stipple = "" if strength > 0.8 else ("gray75" if strength > 0.55 else ("gray50" if strength > 0.3 else "gray25"))
+        kw = {"fill": flash_hex, "outline": "", "tags": "matswap_fx"}
+        if stipple and STIPPLE_OK:
+            kw["stipple"] = stipple
+        rounded(c, bx - mw / 2, cy - mh / 2, bx + mw / 2, cy + mh / 2, 26 * s, **kw)
+        return
+
+    # Weicher Rand: die Form wird leicht vergrößert und weichgezeichnet, sodass der Flash
+    # die Matte voll abdeckt und sanft über den Rahmen ausglüht statt hart abzuschneiden.
+    blur = max(2.0, 9 * s)
+    grow = blur * 0.6
+    pad = grow + blur * 2.5
+    x0 = max(0, int(math.floor(bx - mw / 2 - pad)))
+    y0 = max(0, int(math.floor(cy - mh / 2 - pad)))
+    x1 = min(int(layout["w"]), int(math.ceil(bx + mw / 2 + pad)))
+    y1 = min(int(layout["h"]), int(math.ceil(cy + mh / 2 + pad)))
+    w_px, h_px = max(1, x1 - x0), max(1, y1 - y0)
+
+    # Weichgezeichnete Grundmaske nur bei geänderter Geometrie neu berechnen (spart Zeit pro Frame)
+    key = (x0, y0, w_px, h_px, round(s, 4), flash_rgb)
+    if _mat_flash_cache["key"] != key:
+        mask = Image.new("L", (w_px, h_px), 0)
+        _pil_rounded_rect(ImageDraw.Draw(mask),
+                          bx - mw / 2 - grow - x0, cy - mh / 2 - grow - y0,
+                          bx + mw / 2 + grow - x0, cy + mh / 2 + grow - y0,
+                          26 * s + grow, fill=255)
+        _mat_flash_cache["mask"] = mask.filter(ImageFilter.GaussianBlur(blur))
+        _mat_flash_cache["color"] = Image.new("RGB", (w_px, h_px), flash_rgb)
+        _mat_flash_cache["key"] = key
+
+    scale = alpha / 255.0
+    frame_mask = _mat_flash_cache["mask"].point([int(v * scale + 0.5) for v in range(256)])
+    img = _mat_flash_cache["color"].copy()
+    img.putalpha(frame_mask)
+
+    _mat_flash_photo = ImageTk.PhotoImage(img)
+    c.create_image(x0, y0, anchor="nw", image=_mat_flash_photo, tags="matswap_fx")
+
 def draw_table():
     c = canvas
-    cy = layout["cy"]
-    c.delete("bg", "mat", "frame", "gmat", "ymat")
+    s, bx, cy = layout["s"], layout["bx"], layout["cy"]
+    c.delete("bg", "mat", "frame", "gmat", "ymat", "matswap_fx")
     rnd, planks = build_wood()
     draw_wood(planks, "bg")
-    pal = tree_palette()
-    draw_mat(rnd, layout["bx"], cy, pal["fill"], pal["border"], pal["specks"], pal["stitch"],
+    t_raw, _, _, t_mode = mat_swap_progress()
+    # Zur Mitte des Flashs (t_raw >= 0.5) ist bereits die Zielmatte aktiv
+    active_mode = t_mode if (mat_swap_anim["active"] and t_raw >= 0.5) else tree_mode
+    pal = TREE_PALETTES[active_mode]
+    draw_mat(rnd, bx, cy, pal["fill"], pal["border"], pal["specks"], pal["stitch"],
              "mat", shadow=False, draw_stitch=False)
     draw_frame(planks)
+
+    if mat_swap_anim["active"]:
+        draw_mat_flash_overlay(t_raw, t_mode)
+
     draw_mat(rnd, layout["cx"], cy, "#1f7a3a", "#0f4d22", ["#238540", "#1b6f34", "#228039"], "#2e9e4f", "gmat")
     draw_mat(rnd, layout["mx"], cy, "#e3b82f", "#8a6a10", ["#e9c43f", "#d4a626", "#dcb02b"], "#f7dc78", "ymat",
              size=(HIST_W, MAT_H))                              # schmale gelbe Matte: Zug-Liste
+
+    # Die neu gezeichneten Matten dürfen bereits liegende Karten und den Cooldown-Balken nicht verdecken
+    # (z. B. beim Mattenwechsel, wo nur der Tisch neu gezeichnet wird)
+    c.tag_raise("card")
+    c.tag_raise("cdbar")
 
 def draw_skill_icon(c, kind, x, y, u, col, bg):
     w = max(2, int(1.7 * u))
@@ -669,10 +942,13 @@ def draw_skill_icon(c, kind, x, y, u, col, bg):
     else:
         c.create_text(x, y, text=str(kind), fill=col, font=font("Arial", 12, True), tags=tag)
 
+def _mat_content_offset():
+    return 0.0
+
 def draw_rebirth_view():
     """Lila Rebirth-Tree: zeigt die Rebirthtoken (Upgrades dafür kommen später)."""
     c = canvas
-    s, bx, cy = layout["s"], layout["bx"], layout["cy"]
+    s, bx, cy = layout["s"], layout["bx"] + _mat_content_offset(), layout["cy"]
     r, my = 40 * s, cy - 75 * s
     c.create_oval(bx - r + 4 * s, my - r + 5 * s, bx + r + 4 * s, my + r + 5 * s, fill="#241038", outline="", tags="skills")
     c.create_oval(bx - r, my - r, bx + r, my + r, fill="#7a45b0", outline="#d9c2f2", width=max(2, int(4 * s)), tags="skills")
@@ -688,19 +964,34 @@ def draw_rebirth_view():
     except tk.TclError:
         pass
 
+def swap_visible():
+    return rebirth_tokens >= 1
+
 def draw_swap_button():
-    """Kleiner grauer Knopf oben rechts in der Matte: wechselt zwischen Skill-Tree und Rebirth-Tree.
-    Das Symbol sind zwei im Kreis laufende Pfeile, die sich beim Drücken drehen."""
+    """Kleiner Knopf oben rechts in der Matte: wechselt zwischen Skill-Tree und Rebirth-Tree.
+    Erscheint erst nach dem 1. Rebirth und hat jeweils die Farbe der anderen Matte."""
     c = canvas
     c.delete("swapbtn")
+    if not swap_visible():
+        swap_btn["x"], swap_btn["y"], swap_btn["r"] = -100.0, -100.0, 0.0
+        return
     s, bx, cy = layout["s"], layout["bx"], layout["cy"]
     r = 12 * s
     x, y = bx + MAT_W * s / 2 - 30 * s, cy - MAT_H * s / 2 + 30 * s
     swap_btn["x"], swap_btn["y"], swap_btn["r"] = x, y, r * 1.1
-    c.create_oval(x - r + 2 * s, y - r + 3 * s, x + r + 2 * s, y + r + 3 * s, fill="#1a1d22", outline="", tags="swapbtn")
-    c.create_oval(x - r, y - r, x + r, y + r, fill="#a9aeb8" if swap_hover else "#8a8f98",
-                  outline="#3d4149", width=max(2, int(2 * s)), tags="swapbtn")
-    u, ink = r / 12.0, "#2b2e34"
+
+    # Wenn die Matte blau ist ("skills"), ist der Knopf lila ("rebirth") und andersrum
+    target_mode = "rebirth" if tree_mode == "skills" else "skills"
+    tpal = TREE_PALETTES[target_mode]
+    fill_col = tpal["stitch"] if swap_hover else tpal["fill"]
+    outline_col = tpal["border"]
+    shadow_col = tpal["border"]
+    ink = "#f7efff" if target_mode == "rebirth" else "#e6f2ff"
+
+    c.create_oval(x - r + 2 * s, y - r + 3 * s, x + r + 2 * s, y + r + 3 * s, fill=shadow_col, outline="", tags="swapbtn")
+    c.create_oval(x - r, y - r, x + r, y + r, fill=fill_col,
+                  outline=outline_col, width=max(2, int(2 * s)), tags="swapbtn")
+    u = r / 12.0
     ar, lw = 6.4 * u, max(1, int(1.9 * u))
     for k in (0, 180):                                         # zwei Pfeile, um 180° versetzt
         st = 100 - swap_angle + k                              # Anfang des Bogens (Grad), dreht im Uhrzeigersinn
@@ -737,19 +1028,56 @@ def card_hit(x, y):
     return abs(x - cx) <= CARD_W * s / 2 and abs(y - cy) <= CARD_H * s / 2
 
 def swap_hit(x, y):
+    if not swap_visible() or swap_btn["r"] <= 0:
+        return False
     return (x - swap_btn["x"]) ** 2 + (y - swap_btn["y"]) ** 2 <= swap_btn["r"] ** 2
 
-def toggle_tree(event=None):
-    global tree_mode, target_hovered_skill, tooltip_active_skill, swap_job
-    if screen != "game" or paused:
+def step_mat_swap():
+    global mat_swap_job, tree_mode
+    if screen != "game" or not mat_swap_anim["active"]:
+        mat_swap_anim["active"] = False
+        mat_swap_job = None
         return
-    tree_mode = "rebirth" if tree_mode == "skills" else "skills"
+    mat_swap_anim["frame"] += 1
+    t_raw, _, _, t_mode = mat_swap_progress()
+    if t_raw >= 0.5 and tree_mode != t_mode:
+        tree_mode = t_mode
+    if mat_swap_anim["frame"] >= MAT_SWAP_FRAMES:
+        tree_mode = t_mode
+        mat_swap_anim["active"] = False
+        mat_swap_job = None
+        redraw_all()
+        return
+    draw_table()
+    draw_skill_tree()
+    draw_ui()
+    canvas.tag_raise("matswap_fx")
+    canvas.tag_raise("swapbtn")
+    canvas.tag_raise("pause")
+    mat_swap_job = root.after(DELAY, step_mat_swap)
+
+def toggle_tree(event=None):
+    global target_hovered_skill, tooltip_active_skill, swap_job, mat_swap_job
+    if screen != "game" or paused or not swap_visible():
+        return
+    play_flash_sound()
+    prev_mode = tree_mode
+    next_mode = "rebirth" if tree_mode == "skills" else "skills"
     target_hovered_skill = None
     tooltip_active_skill = None
+
+    mat_swap_anim["active"] = True
+    mat_swap_anim["frame"] = 0
+    mat_swap_anim["from_mode"] = prev_mode
+    mat_swap_anim["to_mode"] = next_mode
+
     redraw_all()
     if swap_job:
         root.after_cancel(swap_job)
     spin_swap(0)
+    if mat_swap_job:
+        root.after_cancel(mat_swap_job)
+    mat_swap_job = root.after(DELAY, step_mat_swap)
 
 def node_hit(data, x, y, nx, ny, node_w):
     """Liegt der Punkt auf dem Knoten? Kreise zählen nur innerhalb des Kreises, Quadrate im ganzen Feld."""
@@ -761,7 +1089,7 @@ def draw_skill_tree():
     if screen != "game":
         return
     c = canvas
-    s, bx, cy = layout["s"], layout["bx"], layout["cy"]
+    s, bx, cy = layout["s"], layout["bx"] + _mat_content_offset(), layout["cy"]
     c.delete("skills", "tooltip")
     if tree_mode == "rebirth":
         draw_rebirth_view()
@@ -890,13 +1218,76 @@ def draw_skill_tree():
 
     if tooltip_active_skill and tooltip_active_skill in SKILLS and is_skill_reachable(tooltip_active_skill):
         d = SKILLS[tooltip_active_skill]
-        tx = mouse_pos["x"] + 15
-        ty = mouse_pos["y"] + 15
-        desc_text = f"{d['name']}\n{d['desc']}"
+        pad_x, pad_y = 10 * s, 8 * s
+        title_fnt = font("Arial", 8, True)
+        body_fnt = font("Arial", 8, False)
 
-        tw, th = 210 * s, 45 * s
+        # Automatischer Zeilenumbruch anhand der gemessenen Textbreite
+        def wrap_line(text, fnt, max_w):
+            words = text.split()
+            if not words:
+                return [""]
+            lines = []
+            cur = words[0]
+            for word in words[1:]:
+                trial = f"{cur} {word}"
+                probe_id = c.create_text(0, 0, anchor="nw", text=trial, font=fnt)
+                bb = c.bbox(probe_id)
+                c.delete(probe_id)
+                w_px = (bb[2] - bb[0]) if bb else 0
+                if w_px <= max_w:
+                    cur = trial
+                else:
+                    lines.append(cur)
+                    cur = word
+            lines.append(cur)
+            return lines
+
+        max_text_w = 210 * s
+        title_lines = []
+        for raw_line in str(d["name"]).splitlines():
+            title_lines.extend(wrap_line(raw_line, title_fnt, max_text_w))
+
+        body_lines = []
+        for raw_line in str(d["desc"]).splitlines():
+            body_lines.extend(wrap_line(raw_line, body_fnt, max_text_w))
+
+        all_lines = [(ln, title_fnt, "#f2c75a") for ln in title_lines] + [(ln, body_fnt, CREAM) for ln in body_lines]
+
+        measured_lines = []
+        max_line_w = 0.0
+        total_text_h = 0.0
+        line_gap = 2 * s
+        for idx, (ln, fnt_use, col_use) in enumerate(all_lines):
+            probe_id = c.create_text(0, 0, anchor="nw", text=ln, font=fnt_use)
+            bb = c.bbox(probe_id)
+            c.delete(probe_id)
+            lw = (bb[2] - bb[0]) if bb else 0.0
+            lh = (bb[3] - bb[1]) if bb else (11 * s)
+            max_line_w = max(max_line_w, lw)
+            measured_lines.append((ln, fnt_use, col_use, lh))
+            total_text_h += lh + (line_gap if idx < len(all_lines) - 1 else 0.0)
+
+        tw = max(90 * s, max_line_w + 2 * pad_x)
+        th = max(24 * s, total_text_h + 2 * pad_y)
+
+        # Tooltip innerhalb der sichtbaren Canvas-Grenzen halten
+        tx = mouse_pos["x"] + 15 * s
+        ty = mouse_pos["y"] + 15 * s
+        margin = 8 * s
+        if tx + tw + margin > layout["w"]:
+            tx = max(margin, mouse_pos["x"] - tw - 12 * s)
+        if ty + th + margin > layout["h"]:
+            ty = max(margin, mouse_pos["y"] - th - 12 * s)
+        tx = max(margin, min(tx, layout["w"] - tw - margin))
+        ty = max(margin, min(ty, layout["h"] - th - margin))
+
         rounded(c, tx, ty, tx + tw, ty + th, 8 * s, fill="#1a202c", outline="#63b3ed", width=max(1, int(2 * s)), tags="tooltip")
-        c.create_text(tx + 10 * s, ty + 8 * s, anchor="nw", text=desc_text, fill=CREAM, font=font("Arial", 8), tags="tooltip")
+
+        cur_y = ty + pad_y
+        for ln, fnt_use, col_use, lh in measured_lines:
+            c.create_text(tx + pad_x, cur_y, anchor="nw", text=ln, fill=col_use, font=fnt_use, tags="tooltip")
+            cur_y += lh + line_gap
 
     try:
         c.tag_lower("skills", "frame")
@@ -956,13 +1347,11 @@ def draw_ui():
     if paused:
         draw_pause_banner()
 
-    msg = "Maus über die Karte und klicken = Karte ziehen     F11 = Vollbild" if is_skill_unlocked("unlock_deck") else "Kaufe zuerst das Deck in der rechten Matte, um zu starten!"
-    msg_col = CREAM
     if not save_ok:
         msg = "Achtung: Spielstand konnte nicht gespeichert werden (Ordner nicht beschreibbar)"
         msg_col = "#ff9a8a"
-    c.create_text(w / 2 + 1, h - 17 * s, text=msg, fill="#2e1a0c", font=font("Arial", 10, True), tags="ui")
-    c.create_text(w / 2, h - 18 * s, text=msg, fill=msg_col, font=font("Arial", 10, True), tags="ui")
+        c.create_text(w / 2 + 1, h - 17 * s, text=msg, fill="#2e1a0c", font=font("Arial", 10, True), tags="ui")
+        c.create_text(w / 2, h - 18 * s, text=msg, fill=msg_col, font=font("Arial", 10, True), tags="ui")
 
 def fmt_gain(n):
     return f"+{n / 100:.2f} €".replace(".", ",") if n >= 100 else f"+{n} ct"
@@ -1067,10 +1456,10 @@ def draw_back_card(c, s, cx, cy, sx=1.0):
     cw, ch = CARD_W * s, CARD_H * s
     w = cw * max(sx, 0.02)
     x0, x1, y0, y1 = cx - w / 2, cx + w / 2, cy - ch / 2, cy + ch / 2
-    rounded(c, x0, y0, x1, y1, 18 * s, fill="#ffffff", outline="#8c8c8c", width=max(1, int(2 * s)), tags="card")
+    rounded(c, x0, y0, x1, y1, 18 * s, fill="#ffffff", outline="#a8a8a8", width=max(1, int(1.2 * s)), tags="card")
     if w > 20 * s:
         inset = 8 * s
-        rounded(c, x0 + inset, y0 + inset, x1 - inset, y1 - inset, 12 * s, fill="#a31c1c", outline="#7a1212", width=max(1, int(2 * s)), tags="card")
+        rounded(c, x0 + inset, y0 + inset, x1 - inset, y1 - inset, 12 * s, fill="#a31c1c", outline="#7a1212", width=max(1, int(1.5 * s)), tags="card")
         hw, hh = w * 0.25, ch * 0.25
         c.create_polygon(cx, cy - hh, cx + hw, cy, cx, cy + hh, cx - hw, cy, fill="#d93838", outline="#e6a1a1", width=max(1, int(s)), tags="card")
 
@@ -1079,7 +1468,7 @@ def draw_face_card(c, s, card, cx, cy, sx=1.0, blank=False):
     cw, ch = CARD_W * s, CARD_H * s
     w = cw * max(sx, 0.02)
     x0, x1, y0, y1 = cx - w / 2, cx + w / 2, cy - ch / 2, cy + ch / 2
-    rounded(c, x0, y0, x1, y1, 18 * s, fill="#ffffff", outline="#8c8c8c", width=max(1, int(2 * s)), tags="card")
+    rounded(c, x0, y0, x1, y1, 18 * s, fill="#ffffff", outline="#a8a8a8", width=max(1, int(1.2 * s)), tags="card")
     if blank or card is None:
         return
 
@@ -1160,6 +1549,8 @@ def redraw_all():
     draw_skill_tree()
     draw_card(current)
     draw_cooldown_bar()
+    canvas.tag_raise("matswap_fx")
+    canvas.tag_raise("swapbtn")
     canvas.tag_raise("pause")
 
 def on_resize(event=None):
@@ -1208,6 +1599,96 @@ def close_code_dialog():
         except tk.TclError:
             pass
     root.focus_set()
+
+def close_settings_dialog():
+    global settings_dialog
+    if settings_dialog is None:
+        return
+    win = settings_dialog.get("win")
+    settings_dialog = None
+    if win is not None:
+        try:
+            win.destroy()
+        except tk.TclError:
+            pass
+    root.focus_set()
+
+def open_settings_dialog():
+    global settings_dialog
+    if settings_dialog is not None:
+        try:
+            settings_dialog["win"].lift()
+            return
+        except tk.TclError:
+            settings_dialog = None
+
+    win = tk.Toplevel(root)
+    win.title("Settings")
+    win.configure(bg="#4a2a12")
+    win.resizable(False, False)
+    win.transient(root)
+    win.grab_set()
+
+    dw, dh = 340, 225
+    rx, ry = root.winfo_rootx(), root.winfo_rooty()
+    rw, rh = root.winfo_width(), root.winfo_height()
+    win.geometry(f"{dw}x{dh}+{rx + (rw - dw) // 2}+{ry + (rh - dh) // 2}")
+
+    tk.Label(win, text="Settings", bg="#4a2a12", fg=CREAM,
+             font=("Georgia", 16, "bold")).pack(pady=(12, 8))
+
+    music_pct_var = tk.StringVar(value=f"{int(round(music_volume * 100))} %")
+    sfx_pct_var = tk.StringVar(value=f"{int(round(sfx_volume * 100))} %")
+
+    def on_music_slide(val_str):
+        set_music_volume(float(val_str) / 100.0)
+        music_pct_var.set(f"{int(round(music_volume * 100))} %")
+
+    def on_sfx_slide(val_str):
+        set_sfx_volume(float(val_str) / 100.0)
+        sfx_pct_var.set(f"{int(round(sfx_volume * 100))} %")
+
+    # Hintergrundmusik (m1.mp3 .. m5.mp3)
+    m_row = tk.Frame(win, bg="#4a2a12")
+    m_row.pack(fill="x", padx=22, pady=(2, 0))
+    tk.Label(m_row, text="Hintergrundmusik", bg="#4a2a12", fg=CREAM,
+             font=("Arial", 10, "bold")).pack(side="left")
+    tk.Label(m_row, textvariable=music_pct_var, bg="#4a2a12", fg="#f2c75a",
+             font=("Arial", 10, "bold")).pack(side="right")
+
+    music_scale = tk.Scale(win, from_=0, to=100, orient="horizontal", showvalue=False,
+                           command=on_music_slide, bg="#4a2a12", fg=CREAM,
+                           troughcolor="#2e1a0c", activebackground="#f2c75a",
+                           highlightthickness=0, bd=0)
+    music_scale.set(int(round(music_volume * 100)))
+    music_scale.pack(fill="x", padx=22, pady=(2, 10))
+
+    # Soundeffekte
+    s_row = tk.Frame(win, bg="#4a2a12")
+    s_row.pack(fill="x", padx=22)
+    tk.Label(s_row, text="Soundeffekte", bg="#4a2a12", fg=CREAM,
+             font=("Arial", 10, "bold")).pack(side="left")
+    tk.Label(s_row, textvariable=sfx_pct_var, bg="#4a2a12", fg="#f2c75a",
+             font=("Arial", 10, "bold")).pack(side="right")
+
+    sfx_scale = tk.Scale(win, from_=0, to=100, orient="horizontal", showvalue=False,
+                         command=on_sfx_slide, bg="#4a2a12", fg=CREAM,
+                         troughcolor="#2e1a0c", activebackground="#f2c75a",
+                         highlightthickness=0, bd=0)
+    sfx_scale.set(int(round(sfx_volume * 100)))
+    sfx_scale.pack(fill="x", padx=22, pady=(2, 14))
+
+    def done_settings():
+        save_game()
+        close_settings_dialog()
+
+    tk.Button(win, text="Fertig", command=done_settings, bg="#6b3e1d", fg=CREAM,
+              activebackground="#8a5a2b", activeforeground=CREAM, relief="flat",
+              font=("Arial", 10, "bold"), padx=18, pady=4).pack(pady=(0, 10))
+
+    win.bind("<Escape>", lambda e: done_settings())
+    win.protocol("WM_DELETE_WINDOW", done_settings)
+    settings_dialog = {"win": win}
 
 def apply_code(raw):
     """Verarbeitet eingegebene Codes."""
@@ -1287,7 +1768,7 @@ def draw_pause_banner():
     global pause_menu_buttons
     c, w, h, s = canvas, layout["w"], layout["h"], layout["s"]
     mx, my = w / 2, h / 2
-    bw, bh = 340 * s, 188 * s
+    bw, bh = 340 * s, 224 * s
     x0, y0, x1, y1 = mx - bw / 2, my - bh / 2, mx + bw / 2, my + bh / 2
 
     rounded(c, x0 + 5 * s, y0 + 6 * s, x1 + 5 * s, y1 + 6 * s, 16 * s, fill="#2e1a0c", outline="", tags=("ui", "pause"))
@@ -1298,19 +1779,24 @@ def draw_pause_banner():
     c.create_text(mx, y0 + 22 * s, text="Pausiert", fill=CREAM, font=("Georgia", max(10, int(24 * s)), "bold"), tags=("ui", "pause"))
 
     pause_menu_buttons = {}
-    btn_w, btn_h = 260 * s, 30 * s
+    btn_w, btn_h = 260 * s, 28 * s
 
-    bx1, by1 = mx - btn_w / 2, y0 + 50 * s
+    bx1, by1 = mx - btn_w / 2, y0 + 48 * s
     rounded(c, bx1, by1, bx1 + btn_w, by1 + btn_h, 8 * s, fill="#4a2a12", outline="#c9a064", width=2, tags=("ui", "pause"))
     c.create_text(mx, by1 + btn_h / 2, text="Weiter spielen", fill=CREAM, font=font("Arial", 11, True), tags=("ui", "pause"))
     pause_menu_buttons["resume"] = (bx1, by1, bx1 + btn_w, by1 + btn_h)
 
-    bxc, byc = mx - btn_w / 2, y0 + 88 * s
+    bxc, byc = mx - btn_w / 2, y0 + 83 * s
     rounded(c, bxc, byc, bxc + btn_w, byc + btn_h, 8 * s, fill="#4a2a12", outline="#c9a064", width=2, tags=("ui", "pause"))
     c.create_text(mx, byc + btn_h / 2, text="Code", fill=CREAM, font=font("Arial", 11, True), tags=("ui", "pause"))
     pause_menu_buttons["code"] = (bxc, byc, bxc + btn_w, byc + btn_h)
 
-    bx2, by2 = mx - btn_w / 2, y0 + 126 * s
+    bxs, bys = mx - btn_w / 2, y0 + 118 * s
+    rounded(c, bxs, bys, bxs + btn_w, bys + btn_h, 8 * s, fill="#4a2a12", outline="#c9a064", width=2, tags=("ui", "pause"))
+    c.create_text(mx, bys + btn_h / 2, text="Settings", fill=CREAM, font=font("Arial", 11, True), tags=("ui", "pause"))
+    pause_menu_buttons["settings"] = (bxs, bys, bxs + btn_w, bys + btn_h)
+
+    bx2, by2 = mx - btn_w / 2, y0 + 153 * s
     rounded(c, bx2, by2, bx2 + btn_w, by2 + btn_h, 8 * s, fill="#4a2a12", outline="#c9a064", width=2, tags=("ui", "pause"))
     c.create_text(mx, by2 + btn_h / 2, text="Zum Hauptmenü", fill=CREAM, font=font("Arial", 11, True), tags=("ui", "pause"))
     pause_menu_buttons["home"] = (bx2, by2, bx2 + btn_w, by2 + btn_h)
@@ -1325,6 +1811,7 @@ def toggle_pause(event=None):
     paused = not paused
     if not paused:
         close_code_dialog()
+        close_settings_dialog()
     draw_ui()
     canvas.tag_raise("pause")
 
@@ -1332,7 +1819,7 @@ def toggle_pause(event=None):
 NUM_SLOTS = 4
 SAVE_NAME = "card_cremental_saves.json"
 NAME_MAX = 16
-save_data = {"slots": [None] * NUM_SLOTS, "names": [None] * NUM_SLOTS}
+save_data = {"slots": [None] * NUM_SLOTS, "names": [None] * NUM_SLOTS, "settings": {"music_volume": 0.5, "sfx_volume": 0.5}}
 renaming = None
 rename_entry = None
 current_slot = None
@@ -1379,8 +1866,10 @@ def slot_name(i):
     return save_data["names"][i] or f"Slot {i + 1}"
 
 def load_file():
+    global music_volume, sfx_volume
     save_data["slots"] = [None] * NUM_SLOTS
     save_data["names"] = [None] * NUM_SLOTS
+    save_data["settings"] = {"music_volume": 0.5, "sfx_volume": 0.5}
     if not SAVE_FILE or not os.path.exists(SAVE_FILE):
         return
     try:
@@ -1396,6 +1885,11 @@ def load_file():
         for i in range(min(NUM_SLOTS, len(names))):
             if isinstance(names[i], str) and names[i].strip():
                 save_data["names"][i] = names[i].strip()[:NAME_MAX]
+        st = raw.get("settings", {})
+        if isinstance(st, dict):
+            music_volume = max(0.0, min(1.0, float(st.get("music_volume", 0.5))))
+            sfx_volume = max(0.0, min(1.0, float(st.get("sfx_volume", 0.5))))
+            save_data["settings"] = {"music_volume": music_volume, "sfx_volume": sfx_volume}
     except ValueError:
         # Datei kaputt: Kopie behalten, damit nichts unwiederbringlich überschrieben wird
         try:
@@ -1408,6 +1902,7 @@ def load_file():
 def write_file():
     """Schreibt alle Slots. Mehrere Versuche (Virenscanner/Explorer sperren Dateien manchmal kurz)."""
     global save_ok
+    save_data["settings"] = {"music_volume": music_volume, "sfx_volume": sfx_volume}
     if not SAVE_FILE:
         save_ok = False
         return False
@@ -1461,9 +1956,8 @@ def snapshot():
     }
 
 def save_game():
-    if current_slot is None:
-        return
-    save_data["slots"][current_slot] = snapshot()
+    if current_slot is not None:
+        save_data["slots"][current_slot] = snapshot()
     write_file()
 
 def sync_animations():
@@ -1578,8 +2072,11 @@ def autosave():
 
 def quit_app(event=None):
     close_code_dialog()
+    close_settings_dialog()
     if screen == "game":
         save_game()
+    else:
+        write_file()
     stop_music()
     root.destroy()
 
@@ -1643,6 +2140,7 @@ HOME_MAT = (540, 430)
 def set_screen(name):
     global screen, home_hover, confirm_delete, cursor_state
     close_code_dialog()
+    close_settings_dialog()
     cursor_state = ""
     finish_rename(True)
     screen = name
@@ -1665,25 +2163,18 @@ def draw_menu():
     top = my - HOME_MAT[1] / 2 * s
     if screen == "home":
         title, ty, size = "Card Cremental", 90, 40
-        hint = "Wähle 'Spielen' zum Starten     F11 = Vollbild"
         for i, (sym, col) in enumerate((("♥", CREAM), ("♦", CREAM), ("♠", "#3a0a10"), ("♣", "#3a0a10"))):
             draw_suit(c, sym, mx + (i - 1.5) * 52 * s, top + 150 * s, 36 * s, col, 0, "home")
     elif screen == "credits":
         title, ty, size = "Credits", 55, 28
-        hint = "F11 = Vollbild"
     else:
         title, ty, size = "Spielstand wählen", 55, 28
-        hint = "Rechtsklick auf einen Slot = umbenennen     Wird automatisch gespeichert     F11 = Vollbild"
-    hint_col = CREAM
-    if not SAVE_FILE or not save_ok:
-        hint = "Achtung: Spielstand kann nicht gespeichert werden (Ordner nicht beschreibbar)"
-        hint_col = "#ff9a8a"
     title_font = ("Georgia", max(10, int(size * s)), "bold")
     c.create_text(mx + 2.5 * s, top + ty * s + 3 * s, text=title, fill="#4a0c12", font=title_font, tags="home")
     c.create_text(mx, top + ty * s, text=title, fill=CREAM, font=title_font, tags="home")
 
     if screen == "credits":
-        for i, (role, name) in enumerate((("MUSIK", "Ian Aisling"), ("SPIEL", "TopasYT"))):
+        for i, (role, name) in enumerate((("MUSIK", "ZephirMusik"), ("SPIEL", "TopasYT"))):
             yy = top + (150 + i * 90) * s
             c.create_text(mx, yy, text=role, fill="#f2c75a", font=font("Arial", 12, True), tags="home")
             c.create_text(mx + 1.5 * s, yy + 36 * s + 1.5 * s, text=name, fill="#4a0c12",
@@ -1691,8 +2182,11 @@ def draw_menu():
             c.create_text(mx, yy + 36 * s, text=name, fill=CREAM,
                           font=("Georgia", max(10, int(26 * s)), "bold"), tags="home")
 
-    c.create_text(mx + 1, h - 17 * s, text=hint, fill="#2e1a0c", font=font("Arial", 10, True), tags="home")
-    c.create_text(mx, h - 18 * s, text=hint, fill=hint_col, font=font("Arial", 10, True), tags="home")
+    if not SAVE_FILE or not save_ok:
+        hint = "Achtung: Spielstand kann nicht gespeichert werden (Ordner nicht beschreibbar)"
+        hint_col = "#ff9a8a"
+        c.create_text(mx + 1, h - 17 * s, text=hint, fill="#2e1a0c", font=font("Arial", 10, True), tags="home")
+        c.create_text(mx, h - 18 * s, text=hint, fill=hint_col, font=font("Arial", 10, True), tags="home")
     draw_menu_buttons()
     place_rename_entry()
 
@@ -1813,6 +2307,7 @@ def go_home(event=None):
     if screen == "home" or renaming is not None:
         return
     close_code_dialog()
+    close_settings_dialog()
     if screen == "game":
         save_game()
     set_screen("home")
@@ -1895,7 +2390,7 @@ def on_mouse_move(event):
             hover_timer = None
 
         if target_hovered_skill:
-            hover_timer = root.after(5000, lambda: trigger_tooltip(target_hovered_skill))
+            hover_timer = root.after(500, lambda: trigger_tooltip(target_hovered_skill))
 
         if not anim_job:
             anim_job = root.after(16, update_hover_animation)
@@ -2033,6 +2528,8 @@ def handle_click(event):
                     toggle_pause()
                 elif btn_name == "code":
                     open_code_dialog()
+                elif btn_name == "settings":
+                    open_settings_dialog()
                 elif btn_name == "home":
                     go_home()
         return
@@ -2067,6 +2564,7 @@ def handle_click(event):
                 current_cost = get_skill_cost(data)
 
                 if reachable and money >= current_cost:
+                    play_unlock_sound()
                     if sid == "rebirth":
                         rebirth_tokens += 1
                         reset_skill_tree_on_rebirth()
@@ -2161,8 +2659,10 @@ root.bind("<Escape>", end_fullscreen)
 root.report_callback_exception = log_error
 load_file()
 root.protocol("WM_DELETE_WINDOW", quit_app)
+root.attributes("-fullscreen", True)
 redraw_all()
 start_music()
+open_flash_sound()
 root.after(5000, autosave)
 root.after(250, live_ui_update)
 root.after(CD_TICK_MS, cooldown_tick)
