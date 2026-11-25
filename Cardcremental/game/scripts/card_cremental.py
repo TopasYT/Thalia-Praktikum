@@ -1679,7 +1679,10 @@ def open_settings_dialog():
     sfx_scale.pack(fill="x", padx=22, pady=(2, 14))
 
     def done_settings():
-        save_game()
+        if screen == "game":
+            save_game()
+        else:
+            write_file()                # im Hauptmenü nur die Einstellungen speichern, keinen Spielstand
         close_settings_dialog()
 
     tk.Button(win, text="Fertig", command=done_settings, bg="#6b3e1d", fg=CREAM,
@@ -2196,9 +2199,10 @@ def draw_plate(x0, y0, x1, y1, hot):
     rounded(c, x0, y0, x1, y1, 14 * s, fill="#8a5a2b" if hot else "#6b3e1d", outline="#2e1a0c", width=max(2, int(3 * s)), tags="hbtn")
     rounded(c, x0 + 5 * s, y0 + 5 * s, x1 - 5 * s, y1 - 5 * s, 10 * s, fill="", outline="#c9a064", dash=(5, 5), tags="hbtn")
 
-def menu_button(key, y, bw, bh, label, size=17):
+def menu_button(key, y, bw, bh, label, size=17, dx=0):
+    """Knopf auf der Menü-Matte; dx = Versatz von der Mitte (unskaliert, z. B. für das 2x2-Raster)."""
     c, s = canvas, layout["s"]
-    mx = layout["w"] / 2
+    mx = layout["w"] / 2 + dx * s
     x0, y0, x1, y1 = mx - bw * s / 2, y - bh * s / 2, mx + bw * s / 2, y + bh * s / 2
     home_buttons[key] = (x0, y0, x1, y1)
     hot = home_hover == key
@@ -2240,9 +2244,12 @@ def draw_menu_buttons():
     c.delete("hbtn")
     home_buttons.clear()
     if screen == "home":
-        menu_button("play", top + 245 * s, 220, 52, "Spielen")
-        menu_button("credits", top + 315 * s, 220, 52, "Credits")
-        menu_button("quit", top + 385 * s, 220, 52, "Beenden")
+        # 2x2-Raster: Spielen | Settings / Credits | Beenden
+        bw, bh, col = 220, 52, 120
+        menu_button("play", top + 275 * s, bw, bh, "Spielen", dx=-col)
+        menu_button("settings", top + 275 * s, bw, bh, "Settings", dx=col)
+        menu_button("credits", top + 350 * s, bw, bh, "Credits", dx=-col)
+        menu_button("quit", top + 350 * s, bw, bh, "Beenden", dx=col)
     elif screen == "credits":
         menu_button("back", top + 392 * s, 180, 38, "Zurück", size=13)
     else:
@@ -2274,6 +2281,8 @@ def home_click(event):
     if screen == "home":
         if hit == "play":
             set_screen("slots")
+        elif hit == "settings":
+            open_settings_dialog()
         elif hit == "credits":
             set_screen("credits")
         elif hit == "quit":
