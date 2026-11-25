@@ -2,8 +2,14 @@
 Card Cremental  -  Spielkarte auf Filzmatte und Holztisch (nur tkinter, keine Installation).
 Gesperrte Skills verbergen Namen/Preis und vergrößern sich nicht beim Hovern.
 
+Ordnerstruktur:
+    game/scripts/card_cremental.py   = dieses Script
+    game/files/music.mp3             = Hintergrundmusik (Endlosschleife)
+    game/files/ccicon.ico            = Fenster-Icon
+    game/readme.md
+
 Bedienung:
-    Startbildschirm: "Spielen" = Speicherslot wählen, "Beenden" = Programm schließen
+    Startbildschirm: "Spielen" = Speicherslot wählen, "Credits" = Mitwirkende, "Beenden" = Programm schließen
     Speicherslots:   4 Slots, Klick auf einen Slot = laden bzw. neues Spiel, "✕" = Slot löschen,
                      Rechtsklick auf einen Slot = umbenennen (Enter = übernehmen, Esc = abbrechen)
     Gespeichert wird automatisch (alle 5 Sekunden, bei jedem Kauf, beim Zurückgehen und Beenden)
@@ -24,6 +30,7 @@ Speicherort der Spielstände (läuft auch als PyInstaller-EXE):
     %APPDATA%\\CardCremental\\card_cremental_saves.json
     (Ist dieser Ordner nicht beschreibbar, wird automatisch ein Ersatzordner genutzt.)
 """
+import ctypes
 import json
 import math
 import os
@@ -85,7 +92,7 @@ swap_job = None                  # laufende Dreh-Animation
 swap_btn = {"x": -100.0, "y": -100.0, "r": 0.0}   # Lage des Wechsel-Knopfs
 history = []                     # letzte Züge: (Karte, Ertrag in ct), neuester zuerst
 money = 10                       # Startkapital: exakt 10 ct
-screen = "home"                  # "home" = Startbildschirm, "slots" = Slot-Auswahl, "game" = Spiel
+screen = "home"                  # "home" = Startbildschirm, "slots" = Slot-Auswahl, "credits" = Credits, "game" = Spiel
 paused = False                   # Pause (Karten ziehen und Kaufen sind angehalten)
 pause_hover = False              # Maus über dem Pause-Knopf?
 pause_btn = {"x": -100.0, "y": -100.0, "r": 0.0}   # Lage des Pause-Knopfs
@@ -152,9 +159,54 @@ SKILLS = {
 
 # ---------------------------------------------------------------- Ressourcen-Helper für PyInstaller
 def resource_path(relative_path):
-    """Findet eingebettete Ressourcen im PyInstaller-Temp-Ordner oder lokal."""
-    base_path = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
-    return os.path.join(base_path, relative_path)
+    """Findet Dateien aus dem Ordner files/ (lokal: game/files, in der PyInstaller-EXE: <temp>/files)."""
+    if hasattr(sys, "_MEIPASS"):
+        return os.path.join(sys._MEIPASS, "files", relative_path)
+    base = os.path.dirname(os.path.abspath(__file__))
+    return os.path.normpath(os.path.join(base, "..", "files", relative_path))
+
+# ---------------------------------------------------------------- Hintergrundmusik (Loop)
+MUSIC_FILE = "music.mp3"         # liegt in game/files/ (mp3 oder wav)
+MUSIC_ALIAS = "ccmusic"
+music_open = False
+
+def _mci(cmd):
+    """Schickt einen MCI-Befehl (Windows). Gibt (ok, Antworttext) zurück."""
+    try:
+        buf = ctypes.create_unicode_buffer(256)
+        err = ctypes.windll.winmm.mciSendStringW(cmd, buf, 255, 0)
+        return err == 0, buf.value
+    except Exception:
+        return False, ""
+
+def start_music():
+    global music_open
+    path = resource_path(MUSIC_FILE)
+    if not os.path.exists(path):
+        return
+    kind = "waveaudio" if path.lower().endswith(".wav") else "mpegvideo"
+    ok, _ = _mci(f'open "{path}" type {kind} alias {MUSIC_ALIAS}')
+    if not ok:
+        return
+    music_open = True
+    _mci(f"play {MUSIC_ALIAS} from 0")
+    root.after(1000, music_loop_check)
+
+def music_loop_check():
+    """Startet die Musik neu, sobald sie zu Ende ist (Endlosschleife)."""
+    if not music_open:
+        return
+    ok, mode = _mci(f"status {MUSIC_ALIAS} mode")
+    if ok and mode == "stopped":
+        _mci(f"play {MUSIC_ALIAS} from 0")
+    root.after(1000, music_loop_check)
+
+def stop_music():
+    global music_open
+    if music_open:
+        music_open = False
+        _mci(f"stop {MUSIC_ALIAS}")
+        _mci(f"close {MUSIC_ALIAS}")
 
 # ---------------------------------------------------------------- Fenster & Icon
 root = tk.Tk()
@@ -1507,6 +1559,7 @@ def quit_app(event=None):
     close_code_dialog()
     if screen == "game":
         save_game()
+    stop_music()
     root.destroy()
 
 def rename_font():
@@ -1594,6 +1647,9 @@ def draw_menu():
         hint = "Wähle 'Spielen' zum Starten     F11 = Vollbild"
         for i, (sym, col) in enumerate((("♥", CREAM), ("♦", CREAM), ("♠", "#3a0a10"), ("♣", "#3a0a10"))):
             draw_suit(c, sym, mx + (i - 1.5) * 52 * s, top + 150 * s, 36 * s, col, 0, "home")
+    elif screen == "credits":
+        title, ty, size = "Credits", 55, 28
+        hint = "F11 = Vollbild"
     else:
         title, ty, size = "Spielstand wählen", 55, 28
         hint = "Rechtsklick auf einen Slot = umbenennen     Wird automatisch gespeichert     F11 = Vollbild"
@@ -1604,6 +1660,15 @@ def draw_menu():
     title_font = ("Georgia", max(10, int(size * s)), "bold")
     c.create_text(mx + 2.5 * s, top + ty * s + 3 * s, text=title, fill="#4a0c12", font=title_font, tags="home")
     c.create_text(mx, top + ty * s, text=title, fill=CREAM, font=title_font, tags="home")
+
+    if screen == "credits":
+        for i, (role, name) in enumerate((("MUSIK", "Ian Aisling"), ("SPIEL", "TopasYT"))):
+            yy = top + (150 + i * 90) * s
+            c.create_text(mx, yy, text=role, fill="#f2c75a", font=font("Arial", 12, True), tags="home")
+            c.create_text(mx + 1.5 * s, yy + 36 * s + 1.5 * s, text=name, fill="#4a0c12",
+                          font=("Georgia", max(10, int(26 * s)), "bold"), tags="home")
+            c.create_text(mx, yy + 36 * s, text=name, fill=CREAM,
+                          font=("Georgia", max(10, int(26 * s)), "bold"), tags="home")
 
     c.create_text(mx + 1, h - 17 * s, text=hint, fill="#2e1a0c", font=font("Arial", 10, True), tags="home")
     c.create_text(mx, h - 18 * s, text=hint, fill=hint_col, font=font("Arial", 10, True), tags="home")
@@ -1661,7 +1726,10 @@ def draw_menu_buttons():
     home_buttons.clear()
     if screen == "home":
         menu_button("play", top + 245 * s, 220, 52, "Spielen")
-        menu_button("quit", top + 315 * s, 220, 52, "Beenden")
+        menu_button("credits", top + 315 * s, 220, 52, "Credits")
+        menu_button("quit", top + 385 * s, 220, 52, "Beenden")
+    elif screen == "credits":
+        menu_button("back", top + 392 * s, 180, 38, "Zurück", size=13)
     else:
         for i in range(NUM_SLOTS):
             slot_button(i, top + (125 + 66 * i) * s)
@@ -1691,8 +1759,14 @@ def home_click(event):
     if screen == "home":
         if hit == "play":
             set_screen("slots")
+        elif hit == "credits":
+            set_screen("credits")
         elif hit == "quit":
             quit_app()
+        return
+    if screen == "credits":
+        if hit == "back":
+            set_screen("home")
         return
 
     if hit and hit.startswith("del"):
@@ -2066,6 +2140,7 @@ root.report_callback_exception = log_error
 load_file()
 root.protocol("WM_DELETE_WINDOW", quit_app)
 redraw_all()
+start_music()
 root.after(5000, autosave)
 root.after(250, live_ui_update)
 root.after(CD_TICK_MS, cooldown_tick)
