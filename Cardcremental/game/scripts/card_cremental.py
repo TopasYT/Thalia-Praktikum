@@ -47,10 +47,10 @@ import traceback
 import tkinter as tk
 import tkinter.font as tkfont
 try:
-    from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageTk
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageTk
     PIL_OK = True
 except ImportError:
-    Image = ImageDraw = ImageFilter = ImageFont = ImageTk = None
+    Image = ImageChops = ImageDraw = ImageFilter = ImageFont = ImageTk = None
     PIL_OK = False
 
 try:
@@ -109,8 +109,12 @@ cursor_state = ""                # aktueller Mauszeiger auf der Spielfläche ("h
 swap_angle = 0.0                 # aktuelle Drehung des Symbols im Wechsel-Knopf (Grad)
 swap_job = None                  # laufende Dreh-Animation
 swap_btn = {"x": -100.0, "y": -100.0, "r": 0.0}   # Lage des Wechsel-Knopfs
-MAT_SWAP_FRAMES = 22             # Dauer der Matten-Wechsel-Animation in Frames (~0,35 s)
+MAT_SWAP_FRAMES = 22             # Dauer der Flash-Animation (Rebirth) in Frames (~0,35 s)
+SWIRL_FRAMES = 31                # Dauer der Wirbel-Animation beim Tree-Wechsel in Frames (~0,5 s)
+SWIRL_COVER_AT = 1.0             # Anteil der Animation, nach dem der Wirbel die ganze Matte füllt
 mat_swap_anim = {"active": False, "frame": 0, "from_mode": "skills", "to_mode": "skills",
+                 "style": "flash",  # "flash" = Leuchten (Rebirth), "swirl" = Wirbel vom Knopf (Tree-Wechsel)
+                 "frames": 22,      # Dauer dieser Animation in Frames
                  "tint": None,      # Farbe des Flashs ("skills" = blau, "rebirth" = lila); None = nach Ziel-Tree
                  "on_mid": None}    # wird einmal zur Mitte des Flashs ausgeführt (z. B. Rebirth-Reset)
 mat_swap_job = None
@@ -401,6 +405,8 @@ canvas = tk.Canvas(root, bg="#4a2a12", highlightthickness=0)
 canvas.pack(fill="both", expand=True)
 
 def get_skill_cost(data):
+    if data is SKILLS.get("rebirth"):              # jeder weitere Rebirth wird teurer (zählt über Resets hinweg)
+        return int(data["base_cost"] * (data["cost_scale"] ** rebirth_tokens))
     if data.get("repeatable"):
         return int(data["base_cost"] * (data["cost_scale"] ** data["level"]))
     return data["cost"]
@@ -547,15 +553,19 @@ def mat_swap_progress():
     """Gibt (t_raw, t_ease, from_mode, to_mode) zurück."""
     if not mat_swap_anim["active"]:
         return 1.0, 1.0, tree_mode, tree_mode
-    t = min(1.0, max(0.0, mat_swap_anim["frame"] / float(MAT_SWAP_FRAMES)))
+    t = min(1.0, max(0.0, mat_swap_anim["frame"] / float(mat_swap_anim.get("frames", MAT_SWAP_FRAMES))))
     ease = 1.0 - (1.0 - t) ** 3
     return t, ease, mat_swap_anim["from_mode"], mat_swap_anim["to_mode"]
 
+def mat_swap_switch_at():
+    """Zeitpunkt (0..1), ab dem die Zielmatte gilt: Flash in der Mitte, Wirbel sobald er alles bedeckt."""
+    return 0.0 if mat_swap_anim.get("style") == "swirl" else 0.5    # Wirbel: neuer Tree sofort (im Wirbel sichtbar)
+
 def tree_palette():
-    # Rand wechselt zusammen mit der Matte zur Mitte des Flashs (t_raw >= 0.5) auf die Zielfarbe
+    # Rand wechselt zusammen mit der Matte (unter voller Abdeckung) auf die Zielfarbe
     if mat_swap_anim["active"]:
         t_raw, _, from_mode, to_mode = mat_swap_progress()
-        return TREE_PALETTES[to_mode if t_raw >= 0.5 else from_mode]
+        return TREE_PALETTES[to_mode if t_raw >= mat_swap_switch_at() else from_mode]
     return TREE_PALETTES[tree_mode]
 STITCH_INSET = 10
 FADE_BANDS = ["gray75", "gray50", "gray25", "gray12"]
@@ -797,6 +807,7 @@ _mat_flash_photo = None
 _mat_flash_cache = {"key": None, "mask": None, "color": None}
 
 MAT_FLASH_PEAK_ALPHA = 225       # maximale Deckkraft des Flashs (0-255)
+REBIRTH_FLASH_PEAK_ALPHA = 255   # beim Rebirth deckt der Flash in der Mitte komplett
 MAT_FLASH_RISE = 0.45            # bis hierhin (Anteil der Animation) blendet der Flash ein ...
 MAT_FLASH_HOLD_END = 0.55        # ... hält kurz voll (Tree-Wechsel bei 0.5) und blendet danach aus
 
@@ -827,7 +838,8 @@ def draw_mat_flash_overlay(t_raw, to_mode):
     mw, mh = MAT_W * s, MAT_H * s
 
     strength = mat_flash_strength(t_raw)
-    alpha = int(max(0, min(255, round(strength * MAT_FLASH_PEAK_ALPHA))))
+    peak = mat_swap_anim.get("peak") or MAT_FLASH_PEAK_ALPHA
+    alpha = int(max(0, min(255, round(strength * peak))))
     if alpha <= 0:
         _mat_flash_photo = None
         return
@@ -849,7 +861,7 @@ def draw_mat_flash_overlay(t_raw, to_mode):
     # Weicher Rand: die Form wird leicht vergrößert und weichgezeichnet, sodass der Flash
     # die Matte voll abdeckt und sanft über den Rahmen ausglüht statt hart abzuschneiden.
     blur = max(2.0, 9 * s)
-    grow = blur * 0.6
+    grow = blur * 1.4                    # weit genug, dass auch der Mattenrand fast voll bedeckt ist
     pad = grow + blur * 2.5
     x0 = max(0, int(math.floor(bx - mw / 2 - pad)))
     y0 = max(0, int(math.floor(cy - mh / 2 - pad)))
@@ -877,6 +889,188 @@ def draw_mat_flash_overlay(t_raw, to_mode):
     _mat_flash_photo = ImageTk.PhotoImage(img)
     c.create_image(x0, y0, anchor="nw", image=_mat_flash_photo, tags="matswap_fx")
 
+_swirl_cache = {"key": None, "mask": None, "base": None}
+_swirl_photo = None
+SWIRL_ARMS = 5                   # Anzahl der Wirbelarme
+SWIRL_TWIST = 2.4                # wie stark sich die Arme krümmen (Bogenmaß von innen nach außen)
+SWIRL_SPIN = 3.2                 # wie weit sich der Wirbel während der Animation dreht (Bogenmaß)
+SWIRL_EDGE_W = 2.0               # Breite der dunklen Kante um den Wirbel
+
+def _swirl_poly(cx, cy, r0, r1, a0, twist, w_base, steps=22):
+    """Ein gebogener Wirbelarm von Radius r0 bis r1, an der Basis w_base breit, zur Spitze schmal."""
+    left, right = [], []
+    for j in range(steps + 1):
+        u = j / steps
+        r = r0 + (r1 - r0) * u
+        a = a0 - twist * u                                  # im Uhrzeigersinn nach außen gebogen
+        half = w_base * (1.0 - u) ** 0.9 / 2
+        da = half / max(r, 1.0)
+        left.append((cx + r * math.cos(a - da), cy + r * math.sin(a - da)))
+        right.append((cx + r * math.cos(a + da), cy + r * math.sin(a + da)))
+    return left + right[::-1]
+
+def _point_in_poly(x, y, poly):
+    inside = False
+    j = len(poly) - 1
+    for i in range(len(poly)):
+        xi, yi = poly[i]
+        xj, yj = poly[j]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / ((yj - yi) or 1e-9) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+def swirl_geometry(t_raw):
+    """Form des Wirbels (in Canvas-Koordinaten) zum Zeitpunkt t_raw: Mittelpunkt am Wechsel-Knopf, Kern + Arme."""
+    s, bx, cy = layout["s"], layout["bx"], layout["cy"]
+    mw, mh = MAT_W * s, MAT_H * s
+    u = min(1.0, t_raw / SWIRL_COVER_AT)
+    grow = 0.05 + 0.95 * u ** 1.6                          # startet klein am Knopf, wächst immer schneller
+    ccx, ccy = bx + mw / 2 - 30 * s, cy - mh / 2 + 30 * s
+    r_full = math.hypot(mw - 30 * s, mh - 30 * s) * 1.08    # bis zur entferntesten Ecke
+    core = r_full * grow
+    tip = core * 1.3 + 22 * s * (1.0 - grow)
+    spin = SWIRL_SPIN * t_raw
+    arms = [_swirl_poly(ccx, ccy, core * 0.35, tip, spin + 2 * math.pi * k / SWIRL_ARMS, SWIRL_TWIST, tip * 0.55)
+            for k in range(SWIRL_ARMS)]
+    return {"cx": ccx, "cy": ccy, "core": core, "tip": tip, "spin": spin, "arms": arms, "covered": u >= 1.0}
+
+def point_in_swirl(x, y, g):
+    if g["covered"] or (x - g["cx"]) ** 2 + (y - g["cy"]) ** 2 <= g["core"] ** 2:
+        return True
+    if (x - g["cx"]) ** 2 + (y - g["cy"]) ** 2 > g["tip"] ** 2:
+        return False
+    return any(_point_in_poly(x, y, arm) for arm in g["arms"])
+
+def _rounded_rect_path(L, T, R, B, r, step=2.0):
+    """Punkte entlang des Umrisses eines abgerundeten Rechtecks (für die gestrichelte Naht)."""
+    pts = []
+    for (cx, cy, a0) in ((R - r, T + r, -90), (R - r, B - r, 0), (L + r, B - r, 90), (L + r, T + r, 180)):
+        n = max(2, int(math.pi * r / 2 / step))
+        for i in range(n + 1):
+            a = math.radians(a0 + 90 * i / n)
+            pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+    pts.append(pts[0])
+    return pts
+
+def _old_mat_image(w_px, h_px, ox, oy, mode):
+    """Die alte Matte als Bild (Filz, Rand, Sprenkel, gestrichelte Naht) - wird vom Wirbel aufgerissen."""
+    s, bx, cy = layout["s"], layout["bx"], layout["cy"]
+    pal = TREE_PALETTES[mode]
+    L, T = bx - MAT_W * s / 2 - ox, cy - MAT_H * s / 2 - oy
+    R, B = L + MAT_W * s, T + MAT_H * s
+    img = Image.new("RGBA", (w_px, h_px), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    bw = max(2, int(4 * s))
+    d.rounded_rectangle([L - bw / 2, T - bw / 2, R + bw / 2, B + bw / 2], radius=26 * s + bw / 2,
+                        fill=pal["fill"], outline=pal["border"], width=bw)
+    rnd = random.Random(3)
+    for _ in range(int(MAT_W * s * MAT_H * s / 450)):
+        d.point((rnd.uniform(L + 14 * s, R - 14 * s), rnd.uniform(T + 14 * s, B - 14 * s)), fill=rnd.choice(pal["specks"]))
+    k = STITCH_INSET * s
+    path = _rounded_rect_path(L + k, T + k, R - k, B - k, min(18 * s, (R - L - 2 * k) / 2), step=1.5)
+    on, run, acc = True, [path[0]], 0.0                     # Naht gestrichelt (6 an, 6 aus) wie auf dem Canvas
+    for (xa, ya), (xb, yb) in zip(path, path[1:]):
+        acc += math.hypot(xb - xa, yb - ya)
+        run.append((xb, yb))
+        if acc >= 6:
+            if on and len(run) >= 2:
+                d.line(run, fill=pal["stitch"], width=1)
+            on, run, acc = not on, [(xb, yb)], 0.0
+    return img
+
+def draw_mat_swirl_overlay(t_raw, from_mode, to_mode):
+    """Wirbel als Fenster: außerhalb liegt noch die alte Matte, im Wirbel sieht man schon die neue Matte
+    mit dem neuen Tree (der darunter gezeichnet ist). Der alte Tree wird in draw_old_tree_in_swirl ergänzt."""
+    global _swirl_photo
+    c = canvas
+    s, bx, cy = layout["s"], layout["bx"], layout["cy"]
+    mw, mh = MAT_W * s, MAT_H * s
+    g = swirl_geometry(t_raw)
+    if g["covered"]:                                       # Matte ganz vom Wirbel gefüllt -> nur noch neuer Tree
+        _swirl_photo = None
+        return
+
+    edge = 3 * s
+    x0 = max(0, int(math.floor(bx - mw / 2 - edge)))
+    y0 = max(0, int(math.floor(cy - mh / 2 - edge)))
+    x1 = min(int(layout["w"]), int(math.ceil(bx + mw / 2 + edge)))
+    y1 = min(int(layout["h"]), int(math.ceil(cy + mh / 2 + edge)))
+    w_px, h_px = max(1, x1 - x0), max(1, y1 - y0)
+
+    key = (x0, y0, w_px, h_px, round(s, 4), from_mode)
+    if _swirl_cache["key"] != key:                         # Maske + Bild der alten Matte nur bei Bedarf neu
+        mask = Image.new("L", (w_px, h_px), 0)
+        _pil_rounded_rect(ImageDraw.Draw(mask), bx - mw / 2 - edge - x0, cy - mh / 2 - edge - y0,
+                          bx + mw / 2 + edge - x0, cy + mh / 2 + edge - y0, 26 * s + edge, fill=255)
+        _swirl_cache["mask"] = mask
+        _swirl_cache["base"] = _old_mat_image(w_px, h_px, x0, y0, from_mode)
+        _swirl_cache["key"] = key
+
+    # Loch in Wirbelform (Kern + Arme)
+    hole = Image.new("L", (w_px, h_px), 0)
+    hd = ImageDraw.Draw(hole)
+    r = g["core"]
+    hd.ellipse([g["cx"] - x0 - r, g["cy"] - y0 - r, g["cx"] - x0 + r, g["cy"] - y0 + r], fill=255)
+    for arm in g["arms"]:
+        hd.polygon([(x - x0, y - y0) for x, y in arm], fill=255)
+
+    # dunkle Kante rund um den Wirbel (dunkelblau bzw. dunkellila je nach neuem Tree)
+    band = max(1, int(round(SWIRL_EDGE_W * s)))
+    outline = hole.filter(ImageFilter.MaxFilter(2 * band + 1)).filter(ImageFilter.GaussianBlur(0.7 * s))
+    hole = hole.filter(ImageFilter.GaussianBlur(0.7 * s))
+
+    img = _swirl_cache["base"].copy()
+    img.paste(_hex_to_rgb(TREE_PALETTES[to_mode]["border"]) + (255,), (0, 0), outline)
+    keep = ImageChops.multiply(img.getchannel("A"), ImageChops.invert(hole))
+    img.putalpha(ImageChops.multiply(keep, _swirl_cache["mask"]))
+
+    _swirl_photo = ImageTk.PhotoImage(img)
+    c.create_image(x0, y0, anchor="nw", image=_swirl_photo, tags="matswap_fx")
+
+_drawing_old_tree = False
+
+def swirl_active():
+    return mat_swap_anim["active"] and mat_swap_anim.get("style") == "swirl"
+
+def draw_old_tree_in_swirl():
+    """Zeichnet den alten Tree über das Bild der alten Matte - aber nur außerhalb des Wirbels."""
+    global tree_mode, _drawing_old_tree
+    c = canvas
+    c.delete("oldtree")
+    if not swirl_active():
+        return
+    t_raw, _, from_mode, _ = mat_swap_progress()
+    g = swirl_geometry(t_raw)
+    if g["covered"]:
+        return
+    # neuen Tree kurz umtaggen, alten Tree zeichnen und als "oldtree" markieren
+    c.addtag_withtag("newtree_tmp", "skills")
+    c.dtag("newtree_tmp", "skills")
+    saved, tree_mode, _drawing_old_tree = tree_mode, from_mode, True
+    try:
+        draw_skill_tree()
+    finally:
+        tree_mode, _drawing_old_tree = saved, False
+    c.addtag_withtag("oldtree", "skills")
+    c.dtag("oldtree", "skills")
+    c.addtag_withtag("skills", "newtree_tmp")
+    c.dtag("newtree_tmp", "newtree_tmp")
+
+    s = layout["s"]
+    L, T, R, B, _ = stitch_geom()
+    for item in c.find_withtag("oldtree"):
+        bb = c.bbox(item)
+        if not bb:
+            continue
+        mx_, my_ = (bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2
+        if not (L <= mx_ <= R and T <= my_ <= B) or point_in_swirl(mx_, my_, g):
+            c.delete(item)                                  # im Wirbel (oder außerhalb der Matte) weg
+    if c.find_withtag("matswap_fx"):
+        c.tag_raise("oldtree", "matswap_fx")
+    else:
+        c.tag_raise("oldtree")
+
 def draw_table():
     c = canvas
     s, bx, cy = layout["s"], layout["bx"], layout["cy"]
@@ -884,15 +1078,18 @@ def draw_table():
     rnd, planks = build_wood()
     draw_wood(planks, "bg")
     t_raw, _, _, t_mode = mat_swap_progress()
-    # Zur Mitte des Flashs (t_raw >= 0.5) ist bereits die Zielmatte aktiv
-    active_mode = t_mode if (mat_swap_anim["active"] and t_raw >= 0.5) else tree_mode
+    # Sobald die Animation die Matte voll abdeckt, ist bereits die Zielmatte aktiv
+    active_mode = t_mode if (mat_swap_anim["active"] and t_raw >= mat_swap_switch_at()) else tree_mode
     pal = TREE_PALETTES[active_mode]
     draw_mat(rnd, bx, cy, pal["fill"], pal["border"], pal["specks"], pal["stitch"],
              "mat", shadow=False, draw_stitch=False)
     draw_frame(planks)
 
     if mat_swap_anim["active"]:
-        draw_mat_flash_overlay(t_raw, mat_swap_anim.get("tint") or t_mode)
+        if mat_swap_anim.get("style") == "swirl" and PIL_OK:
+            draw_mat_swirl_overlay(t_raw, mat_swap_anim["from_mode"], t_mode)
+        else:
+            draw_mat_flash_overlay(t_raw, mat_swap_anim.get("tint") or t_mode)
 
     draw_mat(rnd, layout["cx"], cy, "#1f7a3a", "#0f4d22", ["#238540", "#1b6f34", "#228039"], "#2e9e4f", "gmat")
     draw_mat(rnd, layout["mx"], cy, "#e3b82f", "#8a6a10", ["#e9c43f", "#d4a626", "#dcb02b"], "#f7dc78", "ymat",
@@ -1054,18 +1251,21 @@ def step_mat_swap():
     if screen != "game" or not mat_swap_anim["active"]:
         mat_swap_anim["active"] = False
         mat_swap_job = None
+        canvas.delete("oldtree")
         run_mat_swap_mid()
         return
     mat_swap_anim["frame"] += 1
     t_raw, _, _, t_mode = mat_swap_progress()
-    if t_raw >= 0.5 and tree_mode != t_mode:
+    switch_at = mat_swap_switch_at()
+    if t_raw >= switch_at and tree_mode != t_mode:
         tree_mode = t_mode
-    if t_raw >= 0.5:
-        run_mat_swap_mid()                     # unter dem vollen Flash, damit man den Wechsel nicht sieht
-    if mat_swap_anim["frame"] >= MAT_SWAP_FRAMES:
+    if t_raw >= switch_at:
+        run_mat_swap_mid()                     # unter voller Abdeckung, damit man den Wechsel nicht sieht
+    if mat_swap_anim["frame"] >= mat_swap_anim.get("frames", MAT_SWAP_FRAMES):
         tree_mode = t_mode
         mat_swap_anim["active"] = False
         mat_swap_job = None
+        canvas.delete("oldtree")
         run_mat_swap_mid()
         redraw_all()
         return
@@ -1073,12 +1273,13 @@ def step_mat_swap():
     draw_skill_tree()
     draw_ui()
     canvas.tag_raise("matswap_fx")
+    canvas.tag_raise("oldtree")
     canvas.tag_raise("swapbtn")
     canvas.tag_raise("pause")
     mat_swap_job = root.after(DELAY, step_mat_swap)
 
 def toggle_tree(event=None):
-    global target_hovered_skill, tooltip_active_skill, swap_job, mat_swap_job
+    global target_hovered_skill, tooltip_active_skill, swap_job, mat_swap_job, tree_mode
     if screen != "game" or paused or not swap_visible():
         return
     run_mat_swap_mid()                         # evtl. noch offenen Rebirth-Reset vorher abschließen
@@ -1092,8 +1293,13 @@ def toggle_tree(event=None):
     mat_swap_anim["frame"] = 0
     mat_swap_anim["from_mode"] = prev_mode
     mat_swap_anim["to_mode"] = next_mode
+    mat_swap_anim["style"] = "swirl" if PIL_OK else "flash"     # ohne Pillow: alter Flash
+    mat_swap_anim["frames"] = SWIRL_FRAMES if PIL_OK else MAT_SWAP_FRAMES
     mat_swap_anim["tint"] = None
+    mat_swap_anim["peak"] = None
     mat_swap_anim["on_mid"] = None
+    if PIL_OK:
+        tree_mode = next_mode                  # neuer Tree ist sofort aktiv und im Wirbel zu sehen
 
     redraw_all()
     if swap_job:
@@ -1105,7 +1311,8 @@ def toggle_tree(event=None):
 
 def perform_rebirth():
     """Rebirth: 1 Token dazu und Skill-Tree zurücksetzen (läuft zur Mitte des Flashs)."""
-    global rebirth_tokens
+    global rebirth_tokens, rebirth_pending
+    rebirth_pending = False
     rebirth_tokens += 1
     reset_skill_tree_on_rebirth()
     redraw_all()
@@ -1123,6 +1330,9 @@ def start_rebirth_flash():
     mat_swap_anim["frame"] = 0
     mat_swap_anim["from_mode"] = tree_mode
     mat_swap_anim["to_mode"] = tree_mode
+    mat_swap_anim["style"] = "flash"
+    mat_swap_anim["frames"] = MAT_SWAP_FRAMES
+    mat_swap_anim["peak"] = REBIRTH_FLASH_PEAK_ALPHA       # Rebirth: voll deckend, damit man den Reset nicht sieht
     mat_swap_anim["tint"] = "rebirth"
     mat_swap_anim["on_mid"] = perform_rebirth
     redraw_all()
@@ -1137,6 +1347,37 @@ def node_hit(data, x, y, nx, ny, node_w):
     return abs(x - nx) <= node_w and abs(y - ny) <= node_w
 
 def draw_skill_tree():
+    _draw_skill_tree_inner()
+    if not _drawing_old_tree:
+        draw_old_tree_in_swirl()                    # während des Wirbels: alter Tree außerhalb des Wirbels
+
+REBIRTH_DONE_FILL = "#5b2a8c"    # abgeschlossene Rebirths: lila
+REBIRTH_DONE_LINE = "#b58de6"
+
+def draw_done_rebirths(c, bx, cy, px, py, node_w, s):
+    """Lila Kette der abgeschlossenen Rebirths rechts vom Deck (bleiben auch nach dem Reset stehen)."""
+    n = done_rebirth_count()
+    if n <= 0:
+        return
+    deck = SKILLS["unlock_deck"]
+    prev_x = bx + deck["ox"] * s + px
+    y = cy + deck["oy"] * s + py
+    line_w = max(2, int(4 * s))
+    for i in range(1, n + 1):
+        x = bx + REBIRTH_STEP * i * s + px
+        c.create_line(prev_x + node_w, y, x - node_w, y, fill=REBIRTH_DONE_LINE, width=line_w, tags="skills")
+        prev_x = x
+    for i in range(1, n + 1):
+        x = bx + REBIRTH_STEP * i * s + px
+        r = 6 * s
+        rounded(c, x - node_w, y - node_w, x + node_w, y + node_w, r, fill=REBIRTH_DONE_FILL, outline="", tags="skills")
+        rounded(c, x - node_w, y - node_w, x + node_w, y + node_w, r, fill="", outline=REBIRTH_DONE_LINE,
+                width=max(2, int(3 * s)), tags="skills")
+        draw_skill_icon(c, "rebirth", x, y, 1.0 * s, "#f3e8ff", REBIRTH_DONE_FILL)
+        c.create_text(x, y + node_w + 11 * s, text=f"Rebirth {i}", fill=REBIRTH_DONE_LINE,
+                      font=font("Arial", 8, True), tags="skills")
+
+def _draw_skill_tree_inner():
     if screen != "game":
         return
     c = canvas
@@ -1194,7 +1435,11 @@ def draw_skill_tree():
                         level_frac = min(active_frac, t_data["level"] / t_data["max_level"])
                         draw_partial_path(c, path, level_frac, line_w, "#3182ce")
 
+    draw_done_rebirths(c, bx, cy, px, py, node_w, s)
+
     for sid, data in SKILLS.items():
+        if sid == "rebirth" and rebirth_pending:
+            continue                               # an seiner Stelle steht schon der lila (fertige) Knoten
         x = bx + data["ox"] * s + px
         y = cy + data["oy"] * s + py
 
@@ -1260,7 +1505,7 @@ def draw_skill_tree():
                 cost_txt = fmt_money(current_cost) if current_cost >= 100 else f"{current_cost} ct"
                 if data.get("repeatable"):
                     if data.get("infinite"):
-                        cost_txt = f"{data['level']}x · {cost_txt}"
+                        pass                       # Rebirth: nur der Preis (die Anzahl zeigt die lila Kette)
                     else:
                         cost_txt = f"{data['level']}/{data['max_level']} · {cost_txt}"
                 c.create_text(x, y + current_node_w + 24 * s, text=cost_txt, fill=sub_col, font=font("Arial", 7), tags="skills")
@@ -1660,6 +1905,7 @@ def redraw_all():
     draw_card(current)
     draw_cooldown_bar()
     canvas.tag_raise("matswap_fx")
+    canvas.tag_raise("oldtree")
     canvas.tag_raise("swapbtn")
     canvas.tag_raise("pause")
 
@@ -2055,19 +2301,22 @@ def save_game():
         save_data["slots"][current_slot] = snapshot()
     write_file()
 
-REBIRTH_POS_START = (110, 0)      # vor dem 1. Rebirth: rechts vom Deck, hängt am Deck
-REBIRTH_POS_LATER = (110, -110)   # ab dem 1. Rebirth: rechts von "Große Zahlen", hängt an "Große Zahlen"
+REBIRTH_STEP = 110                # Abstand der Rebirth-Knoten in der Kette rechts vom Deck
+rebirth_pending = False           # Rebirth gekauft, Reset läuft gleich unter dem Flash
+
+def done_rebirth_count():
+    """Anzahl der lila (abgeschlossenen) Rebirth-Knoten in der Kette."""
+    return rebirth_tokens + (1 if rebirth_pending else 0)
 
 def apply_rebirth_layout():
-    """Hängt den Rebirth-Knoten je nach Anzahl der Rebirths an das Deck (noch kein Rebirth)
-    oder an "Große Zahlen" (ab dem 1. Rebirth) und baut die Animations-Tabellen der Kanten neu auf."""
-    later = rebirth_tokens >= 1
-    parent, other = ("high_cards", "unlock_deck") if later else ("unlock_deck", "high_cards")
-    if "rebirth" in SKILLS[other]["edges"]:
-        SKILLS[other]["edges"].remove("rebirth")
-    if "rebirth" not in SKILLS[parent]["edges"]:
-        SKILLS[parent]["edges"].append("rebirth")
-    SKILLS["rebirth"]["ox"], SKILLS["rebirth"]["oy"] = REBIRTH_POS_LATER if later else REBIRTH_POS_START
+    """Rebirth-Kette rechts vom Deck: abgeschlossene Rebirths bleiben lila stehen, der nächste Rebirth-Knoten
+    sitzt ein Feld rechts daneben (hängt am Deck). Baut außerdem die Animations-Tabellen der Kanten neu auf."""
+    for sid, d in SKILLS.items():
+        if sid != "unlock_deck" and "rebirth" in d["edges"]:
+            d["edges"].remove("rebirth")
+    if "rebirth" not in SKILLS["unlock_deck"]["edges"]:
+        SKILLS["unlock_deck"]["edges"].append("rebirth")
+    SKILLS["rebirth"]["ox"], SKILLS["rebirth"]["oy"] = REBIRTH_STEP * (rebirth_tokens + 1), 0
     keys = [(sid, t) for sid, d in SKILLS.items() for t in d["edges"]]
     for table in (color_anim, edge_anim):
         for key in list(table):
@@ -2650,7 +2899,7 @@ def on_right_release(event):
     drag_start.update(armed=False, tracking=False)
 
 def handle_click(event):
-    global money, current, deck_unlocked_but_not_drawn, rebirth_tokens
+    global money, current, deck_unlocked_but_not_drawn, rebirth_tokens, rebirth_pending
     if screen != "game":
         home_click(event)
         return
@@ -2711,6 +2960,7 @@ def handle_click(event):
                 if reachable and money >= current_cost:
                     play_unlock_sound()
                     if sid == "rebirth":
+                        rebirth_pending = True       # Knoten wird sofort lila, der nächste rückt unter dem Flash nach
                         start_rebirth_flash()
                         return
 
