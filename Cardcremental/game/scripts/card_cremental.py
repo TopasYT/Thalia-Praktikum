@@ -823,12 +823,17 @@ def mat_flash_strength(t_raw):
         return 1.0
     return 1.0 - _smootherstep((t_raw - MAT_FLASH_HOLD_END) / (1.0 - MAT_FLASH_HOLD_END))
 
-def _pil_rounded_rect(draw, x0, y0, x1, y1, r, fill=None, outline=None, width=1):
-    r = max(1, min(r, (x1 - x0) / 2, (y1 - y0) / 2))
-    if fill:
-        draw.rounded_rectangle([x0, y0, x1, y1], radius=r, fill=fill)
-    if outline:
-        draw.rounded_rectangle([x0, y0, x1, y1], radius=r, outline=outline, width=max(1, int(round(width))))
+def tk_round_poly(x0, y0, x1, y1, r, grow=0.0, ox=0.0, oy=0.0, step=1.5):
+    """Umriss genau wie rounded() auf dem Canvas, als Punktliste für Pillow.
+    Tk (smooth=True) biegt nur zwischen den Kantenmitten: die Ecke ist halb so groß wie r und eine
+    quadratische Kurve statt eines Kreisbogens - darum hier rr_outline() mit r / 2.
+    grow vergrößert (bzw. verkleinert, wenn negativ) den Umriss gleichmäßig nach außen,
+    ox/oy verschieben ihn in die Koordinaten eines Bildausschnitts."""
+    r = min(r, (x1 - x0) / 2, (y1 - y0) / 2)
+    # Ecke so mitwachsen lassen, dass ihr Abstand zur Original-Kurve überall etwa grow beträgt
+    d = max(0.5, r / 2 + 1.17 * grow)
+    rect = (x0 - grow - ox, y0 - grow - oy, x1 + grow - ox, y1 + grow - oy, d)
+    return rr_outline(rect, n=16, step=step)
 
 def draw_mat_flash_overlay(t_raw, to_mode):
     """Weiß-lila/blaues Flash-Überblenden über die Matte, das danach wegblendet und den anderen Tree freigibt."""
@@ -873,10 +878,8 @@ def draw_mat_flash_overlay(t_raw, to_mode):
     key = (x0, y0, w_px, h_px, round(s, 4), flash_rgb)
     if _mat_flash_cache["key"] != key:
         mask = Image.new("L", (w_px, h_px), 0)
-        _pil_rounded_rect(ImageDraw.Draw(mask),
-                          bx - mw / 2 - grow - x0, cy - mh / 2 - grow - y0,
-                          bx + mw / 2 + grow - x0, cy + mh / 2 + grow - y0,
-                          26 * s + grow, fill=255)
+        ImageDraw.Draw(mask).polygon(tk_round_poly(bx - mw / 2, cy - mh / 2, bx + mw / 2, cy + mh / 2,
+                                                   MAT_RADIUS * s, grow=grow, ox=x0, oy=y0), fill=255)
         _mat_flash_cache["mask"] = mask.filter(ImageFilter.GaussianBlur(blur))
         _mat_flash_cache["color"] = Image.new("RGB", (w_px, h_px), flash_rgb)
         _mat_flash_cache["key"] = key
@@ -971,17 +974,6 @@ def point_in_swirl(x, y, g):
         return False
     return _point_in_poly(x, y, g["core_poly"]) or any(_point_in_poly(x, y, arm) for arm in g["arms"])
 
-def _rounded_rect_path(L, T, R, B, r, step=2.0):
-    """Punkte entlang des Umrisses eines abgerundeten Rechtecks (für die gestrichelte Naht)."""
-    pts = []
-    for (cx, cy, a0) in ((R - r, T + r, -90), (R - r, B - r, 0), (L + r, B - r, 90), (L + r, T + r, 180)):
-        n = max(2, int(math.pi * r / 2 / step))
-        for i in range(n + 1):
-            a = math.radians(a0 + 90 * i / n)
-            pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
-    pts.append(pts[0])
-    return pts
-
 def _old_mat_image(w_px, h_px, ox, oy, mode):
     """Die alte Matte als Bild (Filz, Rand, Sprenkel, gestrichelte Naht) - wird vom Wirbel aufgerissen."""
     s, bx, cy = layout["s"], layout["bx"], layout["cy"]
@@ -991,13 +983,15 @@ def _old_mat_image(w_px, h_px, ox, oy, mode):
     img = Image.new("RGBA", (w_px, h_px), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     bw = max(2, int(4 * s))
-    d.rounded_rectangle([L - bw / 2, T - bw / 2, R + bw / 2, B + bw / 2], radius=26 * s + bw / 2,
-                        fill=pal["fill"], outline=pal["border"], width=bw)
+    # Ecken wie rounded() auf dem Canvas; der Rand liegt dort mittig auf der Kante (halb innen, halb außen)
+    d.polygon(tk_round_poly(L, T, R, B, MAT_RADIUS * s, grow=bw / 2), fill=pal["border"])
+    d.polygon(tk_round_poly(L, T, R, B, MAT_RADIUS * s, grow=-bw / 2), fill=pal["fill"])
     rnd = random.Random(3)
     for _ in range(int(MAT_W * s * MAT_H * s / 450)):
         d.point((rnd.uniform(L + 14 * s, R - 14 * s), rnd.uniform(T + 14 * s, B - 14 * s)), fill=rnd.choice(pal["specks"]))
-    k = STITCH_INSET * s
-    path = _rounded_rect_path(L + k, T + k, R - k, B - k, min(18 * s, (R - L - 2 * k) / 2), step=1.5)
+    k = STITCH_INSET * s                                    # Naht wie in draw_mat: 10 px eingerückt, r = 18
+    path = tk_round_poly(L + k, T + k, R - k, B - k, 18 * s)
+    path.append(path[0])
     on, run, acc = True, [path[0]], 0.0                     # Naht gestrichelt (6 an, 6 aus) wie auf dem Canvas
     for (xa, ya), (xb, yb) in zip(path, path[1:]):
         acc += math.hypot(xb - xa, yb - ya)
@@ -1030,8 +1024,8 @@ def draw_mat_swirl_overlay(t_raw, from_mode, to_mode):
     key = (x0, y0, w_px, h_px, round(s, 4), from_mode)
     if _swirl_cache["key"] != key:                         # Maske + Bild der alten Matte nur bei Bedarf neu
         mask = Image.new("L", (w_px, h_px), 0)
-        _pil_rounded_rect(ImageDraw.Draw(mask), bx - mw / 2 - edge - x0, cy - mh / 2 - edge - y0,
-                          bx + mw / 2 + edge - x0, cy + mh / 2 + edge - y0, 26 * s + edge, fill=255)
+        ImageDraw.Draw(mask).polygon(tk_round_poly(bx - mw / 2, cy - mh / 2, bx + mw / 2, cy + mh / 2,
+                                                   MAT_RADIUS * s, grow=edge, ox=x0, oy=y0), fill=255)
         _swirl_cache["mask"] = mask
         _swirl_cache["base"] = _old_mat_image(w_px, h_px, x0, y0, from_mode)
         _swirl_cache["key"] = key
