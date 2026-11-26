@@ -16,9 +16,9 @@ Bedienung:
     Speicherslots:   4 Slots, Klick auf einen Slot = laden bzw. neues Spiel, "✕" = Slot löschen,
                      Rechtsklick auf einen Slot = umbenennen (Enter = übernehmen, Esc = abbrechen)
     Gespeichert wird automatisch (alle 5 Sekunden, bei jedem Kauf, beim Zurückgehen und Beenden)
-    Roter Knopf oben rechts         = Pause anhalten / fortsetzen (hält Ziehen und Kaufen an)
+    Esc                             = Pause anhalten / fortsetzen (hält Ziehen und Kaufen an)
     Buttons im Pausenmenü         = Weiter spielen, Code eingeben, Settings, Zum Hauptmenü
-    Admin-Code im Code-Feld       = öffnet ein eigenes Admin-Fenster (Geld in € direkt setzen)
+    Admin-Code im Code-Feld       = öffnet den Geld-Editor auf der Pausen-Matte (Geld in € direkt setzen)
     Klick auf die Karte             = nächste Karte ziehen / aufdecken (nur wenn die Maus über der Karte ist;
                                       danach 2 Sekunden Zieh-Cooldown, per Skill bis auf 1 Sekunde)
     Schmale gelbe Matte in der Mitte = Liste der letzten Züge (neuester oben)
@@ -45,11 +45,12 @@ import tempfile
 import time
 import traceback
 import tkinter as tk
+import tkinter.font as tkfont
 try:
-    from PIL import Image, ImageDraw, ImageFilter, ImageTk
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageTk
     PIL_OK = True
 except ImportError:
-    Image = ImageDraw = ImageFilter = ImageTk = None
+    Image = ImageDraw = ImageFilter = ImageFont = ImageTk = None
     PIL_OK = False
 
 try:
@@ -61,8 +62,11 @@ BASE_W, BASE_H = 980, 560        # Entwurfsgröße (drei Matten nebeneinander)
 CARD_W, CARD_H = 240, 336        # Kartengröße
 MAT_W, MAT_H = 390, 480          # Größe der Filzmatten (grün und blau)
 HIST_W = 120                     # Breite der schmalen gelben Matte (Zug-Liste)
+MONEY_MAT_H = 42                 # Höhe der Geld-Matte über der gelben Matte
 HIST_GAP = 16                    # Abstand zwischen den Matten
-HIST_MAX = 12                    # So viele letzte Züge werden angezeigt
+HIST_MAX = 13                    # So viele letzte Züge werden angezeigt
+HIST_FADE = 0.9                  # unterster Eintrag ist zu 90 % in die Mattenfarbe ausgeblasst
+HIST_FADE_START = 0.45           # Ausblassen beginnt erst ab hier (Anteil der Liste von oben)
 FLIP_FRAMES = 8                  # Umdrehen der Karte (je Hälfte)
 FLIP_OUT_FRAMES = 14             # die alte oberste Karte wird nach links aus dem Bildschirm geschoben
 FLIP_TURN_START = 6              # ab diesem Bild beginnt sich die neue Karte umzudrehen (während die alte noch rausrutscht)
@@ -106,17 +110,16 @@ swap_angle = 0.0                 # aktuelle Drehung des Symbols im Wechsel-Knopf
 swap_job = None                  # laufende Dreh-Animation
 swap_btn = {"x": -100.0, "y": -100.0, "r": 0.0}   # Lage des Wechsel-Knopfs
 MAT_SWAP_FRAMES = 22             # Dauer der Matten-Wechsel-Animation in Frames (~0,35 s)
-mat_swap_anim = {"active": False, "frame": 0, "from_mode": "skills", "to_mode": "skills"}
+mat_swap_anim = {"active": False, "frame": 0, "from_mode": "skills", "to_mode": "skills",
+                 "tint": None,      # Farbe des Flashs ("skills" = blau, "rebirth" = lila); None = nach Ziel-Tree
+                 "on_mid": None}    # wird einmal zur Mitte des Flashs ausgeführt (z. B. Rebirth-Reset)
 mat_swap_job = None
 history = []                     # letzte Züge: (Karte, Ertrag in ct), neuester zuerst
 money = 10                       # Startkapital: exakt 10 ct
 screen = "home"                  # "home" = Startbildschirm, "slots" = Slot-Auswahl, "credits" = Credits, "game" = Spiel
 paused = False                   # Pause (Karten ziehen und Kaufen sind angehalten)
-pause_hover = False              # Maus über dem Pause-Knopf?
-pause_btn = {"x": -100.0, "y": -100.0, "r": 0.0}   # Lage des Pause-Knopfs
 pause_menu_buttons = {}          # Klick-Bereiche im Pausen-Banner
-pause_panel = None               # Inhalt der Pausen-Matte: None = Pausenmenü, "settings" oder "code"
-admin_window = None              # eigenes Admin-Fenster zum Bearbeiten des Geldes (einziges Extra-Fenster)
+pause_panel = None               # Inhalt der Pausen-Matte: None = Pausenmenü, "settings", "code" oder "money"
 code_entry = None                # Eingabefeld für Codes (liegt direkt auf der Pausen-Matte)
 code_status = None               # (Meldung, ok) nach dem Bestätigen eines Codes
 slider_tracks = {}               # Lautstärkeregler: key -> (x links, x rechts) der Schiene
@@ -672,7 +675,9 @@ def compute_layout():
     w, h = canvas.winfo_width(), canvas.winfo_height()
     s = max(0.4, min(w / BASE_W, h / BASE_H))
     off = (MAT_W / 2 + HIST_GAP + HIST_W / 2) * s          # Mitte der gelben Matte -> Mitte der grünen/blauen
-    layout.update(w=w, h=h, s=s, cx=w / 2 - off, mx=w / 2, bx=w / 2 + off, cy=h / 2 + 14 * s)
+    # Alle Matten als ein Block vertikal zentriert: Geld-Matte + Abstand + große Matten
+    cy = h / 2 + (MONEY_MAT_H + HIST_GAP) / 2 * s
+    layout.update(w=w, h=h, s=s, cx=w / 2 - off, mx=w / 2, bx=w / 2 + off, cy=cy)
 
 def draw_mat(rnd, mx, my, fill, border, specks, stitch, tag, shadow=True, draw_stitch=True, size=None):
     c, s = canvas, layout["s"]
@@ -887,7 +892,7 @@ def draw_table():
     draw_frame(planks)
 
     if mat_swap_anim["active"]:
-        draw_mat_flash_overlay(t_raw, t_mode)
+        draw_mat_flash_overlay(t_raw, mat_swap_anim.get("tint") or t_mode)
 
     draw_mat(rnd, layout["cx"], cy, "#1f7a3a", "#0f4d22", ["#238540", "#1b6f34", "#228039"], "#2e9e4f", "gmat")
     draw_mat(rnd, layout["mx"], cy, "#e3b82f", "#8a6a10", ["#e9c43f", "#d4a626", "#dcb02b"], "#f7dc78", "ymat",
@@ -1037,20 +1042,31 @@ def swap_hit(x, y):
         return False
     return (x - swap_btn["x"]) ** 2 + (y - swap_btn["y"]) ** 2 <= swap_btn["r"] ** 2
 
+def run_mat_swap_mid():
+    """Führt die für die Flash-Mitte vorgemerkte Aktion aus (genau einmal, auch wenn die Animation abbricht)."""
+    cb = mat_swap_anim.get("on_mid")
+    mat_swap_anim["on_mid"] = None
+    if cb:
+        cb()
+
 def step_mat_swap():
     global mat_swap_job, tree_mode
     if screen != "game" or not mat_swap_anim["active"]:
         mat_swap_anim["active"] = False
         mat_swap_job = None
+        run_mat_swap_mid()
         return
     mat_swap_anim["frame"] += 1
     t_raw, _, _, t_mode = mat_swap_progress()
     if t_raw >= 0.5 and tree_mode != t_mode:
         tree_mode = t_mode
+    if t_raw >= 0.5:
+        run_mat_swap_mid()                     # unter dem vollen Flash, damit man den Wechsel nicht sieht
     if mat_swap_anim["frame"] >= MAT_SWAP_FRAMES:
         tree_mode = t_mode
         mat_swap_anim["active"] = False
         mat_swap_job = None
+        run_mat_swap_mid()
         redraw_all()
         return
     draw_table()
@@ -1065,6 +1081,7 @@ def toggle_tree(event=None):
     global target_hovered_skill, tooltip_active_skill, swap_job, mat_swap_job
     if screen != "game" or paused or not swap_visible():
         return
+    run_mat_swap_mid()                         # evtl. noch offenen Rebirth-Reset vorher abschließen
     play_flash_sound()
     prev_mode = tree_mode
     next_mode = "rebirth" if tree_mode == "skills" else "skills"
@@ -1075,11 +1092,40 @@ def toggle_tree(event=None):
     mat_swap_anim["frame"] = 0
     mat_swap_anim["from_mode"] = prev_mode
     mat_swap_anim["to_mode"] = next_mode
+    mat_swap_anim["tint"] = None
+    mat_swap_anim["on_mid"] = None
 
     redraw_all()
     if swap_job:
         root.after_cancel(swap_job)
     spin_swap(0)
+    if mat_swap_job:
+        root.after_cancel(mat_swap_job)
+    mat_swap_job = root.after(DELAY, step_mat_swap)
+
+def perform_rebirth():
+    """Rebirth: 1 Token dazu und Skill-Tree zurücksetzen (läuft zur Mitte des Flashs)."""
+    global rebirth_tokens
+    rebirth_tokens += 1
+    reset_skill_tree_on_rebirth()
+    redraw_all()
+    kick_anim()
+    save_game()
+
+def start_rebirth_flash():
+    """Gleiche Leucht-Animation wie beim Tree-Wechsel (in Lila), der Reset passiert unter dem Flash."""
+    global target_hovered_skill, tooltip_active_skill, mat_swap_job
+    run_mat_swap_mid()
+    play_flash_sound()
+    target_hovered_skill = None
+    tooltip_active_skill = None
+    mat_swap_anim["active"] = True
+    mat_swap_anim["frame"] = 0
+    mat_swap_anim["from_mode"] = tree_mode
+    mat_swap_anim["to_mode"] = tree_mode
+    mat_swap_anim["tint"] = "rebirth"
+    mat_swap_anim["on_mid"] = perform_rebirth
+    redraw_all()
     if mat_swap_job:
         root.after_cancel(mat_swap_job)
     mat_swap_job = root.after(DELAY, step_mat_swap)
@@ -1211,7 +1257,7 @@ def draw_skill_tree():
             c.create_text(x, y + current_node_w + 11 * s, text=name_label, fill=txt_col, font=font("Arial", 8, True), tags="skills")
 
             if not maxed and (not unlocked or data.get("repeatable")):
-                cost_txt = f"{current_cost / 100:.2f} €" if current_cost >= 100 else f"{current_cost} ct"
+                cost_txt = fmt_money(current_cost) if current_cost >= 100 else f"{current_cost} ct"
                 if data.get("repeatable"):
                     if data.get("infinite"):
                         cost_txt = f"{data['level']}x · {cost_txt}"
@@ -1300,11 +1346,56 @@ def draw_skill_tree():
         pass
     c.tag_raise("tooltip")
 
+_ink_cache = {}
+
+def text_ink_dy(fnt, text):
+    """Verschiebung in y, damit die sichtbaren Zeichen (statt der ganzen Zeilenhöhe) bei anchor="w" mittig sitzen.
+    Tk zentriert sonst inkl. Platz für Unterlängen/Akzente, wodurch Ziffern leicht versetzt wirken."""
+    key = (fnt, text)
+    if key in _ink_cache:
+        return _ink_cache[key]
+    f = tkfont.Font(root=root, font=fnt)
+    asc, desc = f.metrics("ascent"), f.metrics("descent")
+    em = (asc + desc) / 1.117                      # Arial: Zeilenhöhe = 1.117 em
+    ink_top, ink_bot = -0.716 * em, 0.0            # Schätzung: Ziffern stehen 0.716 em über der Grundlinie
+    if PIL_OK:
+        try:                                       # genau ausmessen, falls die Schriftdatei gefunden wird
+            pf = ImageFont.truetype("arialbd.ttf" if "bold" in fnt else "arial.ttf", max(1, round(em)))
+            _, ink_top, _, ink_bot = pf.getbbox(text, anchor="ls")
+        except Exception:
+            pass
+    baseline = asc - (asc + desc) / 2              # Grundlinie relativ zur Zeilenmitte
+    dy = -(baseline + (ink_top + ink_bot) / 2)
+    if len(_ink_cache) > 256:
+        _ink_cache.clear()
+    _ink_cache[key] = dy
+    return dy
+
+MONEY_SUFFIXES = ["k", "m", "b", "t", "qa", "qi", "sx", "sp", "oc", "no", "dc"]
+COMPACT_FROM_EUR = 10_000        # ab hier kurz: 10k, 1.5m, 2b, ...
+
+def fmt_money(amount_ct):
+    """Geldbetrag (in Cent) als Text: unter 10.000 € genau (12.50 €), darüber kurz (10k €, 1.5m €, ...)."""
+    eur = amount_ct / 100
+    if abs(eur) < COMPACT_FROM_EUR:
+        return f"{eur:.2f} €"
+    i = -1
+    val = eur
+    while abs(val) >= 1000 and i < len(MONEY_SUFFIXES) - 1:
+        val /= 1000
+        i += 1
+    txt = f"{val:.2f}" if abs(val) < 10 else (f"{val:.1f}" if abs(val) < 100 else f"{val:.0f}")
+    if float(txt) >= 1000 and i < len(MONEY_SUFFIXES) - 1:   # z. B. 999.96k -> 1m statt 1000k
+        val, i = float(txt) / 1000, i + 1
+        txt = f"{val:.2f}"
+    if "." in txt:
+        txt = txt.rstrip("0").rstrip(".")
+    return f"{txt}{MONEY_SUFFIXES[i]} €"
+
 def format_money_label(amount_ct):
     if admin_infinite_money or amount_ct >= INFINITE_MONEY // 2:
         return ": ∞ €"
-    euro = f"{amount_ct / 100:.2f}"
-    return f": {euro} €"
+    return f": {fmt_money(amount_ct)}"
 
 def draw_ui():
     if screen != "game":
@@ -1316,41 +1407,47 @@ def draw_ui():
     if is_skill_unlocked("unlock_deck") and deck_unlocked_but_not_drawn:
         c.create_text(layout["cx"], 42 * s, text="Click to reveal!", fill=CREAM, font=font("Arial", 14, True), tags="ui")
 
+    # Geld-Matte direkt über der gelben Zug-Matte, gleich breit, Ecken wie bei den anderen Matten (Radius 26)
     label = format_money_label(money)
-    fnt = font("Arial", 12, True)
-    probe = c.create_text(0, 0, anchor="w", text=label, font=fnt)
-    bb = c.bbox(probe)
-    c.delete(probe)
-    tw, th = bb[2] - bb[0], bb[3] - bb[1]
-
-    coin_r, pad, gap = 9 * s, 11 * s, 8 * s
-    x0, y0 = 16 * s, 8 * s
-    x1 = x0 + pad + 2 * coin_r + gap + tw + pad
-    y1 = y0 + th + 14 * s
+    coin_r, pad, gap = 9 * s, 14 * s, 7 * s
+    hist_top = layout["cy"] - MAT_H * s / 2                 # Oberkante der gelben Matte
+    x0, x1 = layout["mx"] - HIST_W * s / 2, layout["mx"] + HIST_W * s / 2
+    y1 = hist_top - HIST_GAP * s                            # gleicher Abstand wie zwischen den Matten nebeneinander
+    y0 = y1 - MONEY_MAT_H * s
     ym = (y0 + y1) / 2
 
-    rounded(c, x0 + 4 * s, y0 + 5 * s, x1 + 4 * s, y1 + 5 * s, 11 * s, fill="#3a2210", outline="", tags="ui")
-    rounded(c, x0, y0, x1, y1, 11 * s, fill="#e3b82f", outline="#8a6a10", width=max(2, int(3 * s)), tags="ui")
+    # Schrift verkleinern, bis Münze und Betrag auf die Matte passen
+    avail = (x1 - x0) - 2 * pad - 2 * coin_r - gap
+    for size in range(12, 6, -1):
+        fnt = font("Arial", size, True)
+        probe = c.create_text(0, 0, anchor="w", text=label, font=fnt)
+        bb = c.bbox(probe)
+        c.delete(probe)
+        if bb[2] - bb[0] <= avail:
+            break
+
+    rounded(c, x0 + 8 * s, y0 + 11 * s, x1 + 8 * s, y1 + 11 * s, 26 * s, fill="#3a2210", outline="", tags="ui")   # Schatten wie bei draw_mat
+    rounded(c, x0, y0, x1, y1, 26 * s, fill="#e3b82f", outline="#8a6a10", width=max(2, int(4 * s)), tags="ui")
     rnd = random.Random(5)
     for _ in range(max(6, int((x1 - x0) * (y1 - y0) / 450))):
-        fx = rnd.uniform(x0 + 6 * s, x1 - 6 * s)
-        fy = rnd.uniform(y0 + 6 * s, y1 - 6 * s)
+        fx = rnd.uniform(x0 + 8 * s, x1 - 8 * s)
+        fy = rnd.uniform(y0 + 8 * s, y1 - 8 * s)
         c.create_line(fx, fy, fx + 1, fy + 1, fill=rnd.choice(["#e9c43f", "#d4a626", "#dcb02b"]), tags="ui")
-    rounded(c, x0 + 4 * s, y0 + 4 * s, x1 - 4 * s, y1 - 4 * s, 8 * s, fill="", outline="#f7dc78", dash=(4, 4), tags="ui")
+    rounded(c, x0 + 6 * s, y0 + 6 * s, x1 - 6 * s, y1 - 6 * s, 20 * s, fill="", outline="#f7dc78", dash=(6, 6), tags="ui")
 
     ccx = x0 + pad + coin_r
     c.create_oval(ccx - coin_r, ym - coin_r, ccx + coin_r, ym + coin_r, fill="#f7e7a3", outline="#7a5a0e", width=max(1, int(2 * s)), tags="ui")
     c.create_oval(ccx - coin_r * 0.55, ym - coin_r * 0.55, ccx + coin_r * 0.55, ym + coin_r * 0.55, outline="#7a5a0e", width=max(1, int(1.2 * s)), tags="ui")
 
     tx = ccx + coin_r + gap
-    c.create_text(tx + 1.2 * s, ym + 1.2 * s, anchor="w", text=label, fill="#f9e9a6", font=fnt, tags="ui")
-    c.create_text(tx, ym, anchor="w", text=label, fill="#3a2210", font=fnt, tags="ui")
+    ty = ym + text_ink_dy(fnt, label)                       # sichtbare Ziffern genau mittig auf der Matte
+    c.create_text(tx + 1.2 * s, ty + 1.2 * s, anchor="w", text=label, fill="#f9e9a6", font=fnt, tags="ui")
+    c.create_text(tx, ty, anchor="w", text=label, fill="#3a2210", font=fnt, tags="ui")
 
     draw_history()
     draw_swap_button()
     if paused:
         draw_pause_banner()
-    draw_pause_button(y1 - y0)
 
     if not save_ok:
         msg = "Warning: game could not be saved (folder not writable)"
@@ -1359,7 +1456,7 @@ def draw_ui():
         c.create_text(w / 2, h - 18 * s, text=msg, fill=msg_col, font=font("Arial", 10, True), tags="ui")
 
 def fmt_gain(n):
-    return f"+{n / 100:.2f} €" if n >= 100 else f"+{n} ct"
+    return f"+{fmt_money(n)}" if n >= 100 else f"+{n} ct"
 
 def draw_history():
     """Schmale gelbe Matte in der Mitte: die letzten Züge, neuester oben."""
@@ -1384,9 +1481,17 @@ def draw_history():
                     outline="#b8892a", width=max(1, int(s)), tags="ui")
         rank, (sym, _, col) = card
         label = "J" if rank == "JK" else rank
-        draw_suit(c, sym, x0 + 24 * s, y, 16 * s, col, 0, "ui")
-        c.create_text(x0 + 38 * s, y, anchor="w", text=label, fill=brown, font=font("Arial", 11, True), tags="ui")
-        c.create_text(x1 - 14 * s, y, anchor="e", text=fmt_gain(gain), fill=brown if i == 0 else "#6b5212",
+        pos = i / max(1, HIST_MAX - 1)                       # 0 = oben, 1 = unterster Platz
+        u = max(0.0, (pos - HIST_FADE_START) / (1.0 - HIST_FADE_START))
+        fade = HIST_FADE * u ** 1.3                          # erst ab der Mitte, nach unten immer stärker
+        def faded(color):
+            try:
+                return _lerp_hex(color, "#e3b82f", fade)
+            except (ValueError, TypeError):
+                return color
+        draw_suit(c, sym, x0 + 24 * s, y, 16 * s, faded(col), 0, "ui")
+        c.create_text(x0 + 38 * s, y, anchor="w", text=label, fill=faded(brown), font=font("Arial", 11, True), tags="ui")
+        c.create_text(x1 - 14 * s, y, anchor="e", text=fmt_gain(gain), fill=faded(brown if i == 0 else "#6b5212"),
                       font=font("Arial", 9, True), tags="ui")
 
 # ---------------------------------------------------------------- Kartensymbole als eigene Grafiken
@@ -1564,35 +1669,6 @@ def on_resize(event=None):
         root.after_cancel(resize_job)
     resize_job = root.after(40, redraw_all)
 
-def draw_pause_button(height):
-    c, w, s = canvas, layout["w"], layout["s"]
-    tag = ("ui", "pause") if paused else "ui"    # beim Pausieren liegt der Knopf über der grauen Abdunklung
-    mw = height * 1.6
-    x1, y0 = w - 16 * s, 8 * s
-    x0, y1 = x1 - mw, y0 + height
-    ym = (y0 + y1) / 2
-
-    rounded(c, x0 + 4 * s, y0 + 5 * s, x1 + 4 * s, y1 + 5 * s, 11 * s, fill="#3a2210", outline="", tags=tag)
-    rounded(c, x0, y0, x1, y1, 11 * s, fill="#a3212b", outline="#5e0f15", width=max(2, int(3 * s)), tags=tag)
-    rnd = random.Random(9)
-    for _ in range(max(6, int(mw * height / 450))):
-        fx = rnd.uniform(x0 + 6 * s, x1 - 6 * s)
-        fy = rnd.uniform(y0 + 6 * s, y1 - 6 * s)
-        c.create_line(fx, fy, fx + 1, fy + 1, fill=rnd.choice(["#ad2630", "#8f1b24", "#9c1f29"]), tags=tag)
-    rounded(c, x0 + 4 * s, y0 + 4 * s, x1 - 4 * s, y1 - 4 * s, 8 * s, fill="", outline="#e0646c", dash=(4, 4), tags=tag)
-
-    bx, r = (x0 + x1) / 2, height * 0.3
-    pause_btn["x"], pause_btn["y"], pause_btn["r"] = bx, ym, r * 1.15
-
-    sym_col = "#f2c75a" if pause_hover else CREAM
-    u = r * 0.75
-
-    if paused:
-        c.create_polygon(bx - u * 0.5, ym - u, bx - u * 0.5, ym + u, bx + u * 0.8, ym, fill=sym_col, outline="", tags=tag)
-    else:
-        for sgn in (-1, 1):
-            c.create_rectangle(bx + sgn * u * 0.5 - u * 0.25, ym - u, bx + sgn * u * 0.5 + u * 0.25, ym + u, fill=sym_col, outline="", tags=tag)
-
 # ---------------------------------------------------------------- Settings & Code als rote Matte (keine eigenen Fenster)
 def redraw_pause_content():
     """Zeichnet nur den Inhalt der Pausen-Matte neu (z. B. beim Ziehen eines Reglers)."""
@@ -1611,7 +1687,7 @@ def close_code_dialog():
             entry.destroy()
         except tk.TclError:
             pass
-    if pause_panel == "code":
+    if pause_panel in ("code", "money"):
         pause_panel = None
         root.focus_set()
         redraw_pause_content()
@@ -1634,103 +1710,73 @@ def open_settings_dialog():
     pause_panel = "settings"
     redraw_pause_content()
 
-ADMIN_CODE = "ADMIN_01102011"    # öffnet das Admin-Fenster (Geld bearbeiten)
-MAX_EDIT_MONEY_CT = INFINITE_MONEY // 10   # Obergrenze im Admin-Fenster (darüber würde "∞" angezeigt)
+ADMIN_CODE = "ADMIN_01102011"    # öffnet den Geld-Editor auf der Pausen-Matte
+MAX_EDIT_MONEY_CT = INFINITE_MONEY // 10   # Obergrenze im Geld-Editor (darüber würde "∞" angezeigt)
+
+def open_code_dialog():
+    """Pausen-Matte zeigt das Code-Eingabefeld."""
+    global pause_panel, code_entry, code_status
+    if screen != "game":
+        return
+    close_settings_dialog()
+    if code_entry is None:
+        code_entry = tk.Entry(root, width=20, justify="center", bg="#2e1a0c", fg=CREAM,
+                              insertbackground=CREAM, relief="flat", font=font("Arial", 12, True),
+                              highlightthickness=2, highlightbackground="#c9a064", highlightcolor="#f2c75a")
+        code_entry.bind("<Return>", lambda e: (submit_code(), "break")[1])
+        code_entry.bind("<Escape>", lambda e: (close_code_dialog(), "break")[1])
+    code_status = None
+    pause_panel = "code"
+    redraw_pause_content()
+    code_entry.focus_set()
 
 def submit_code():
     global code_status
     if code_entry is None:
         return
+    if pause_panel == "money":
+        submit_money()
+        return
     code = code_entry.get().strip().upper()
     if code == ADMIN_CODE:
-        close_code_dialog()                    # zurück zum Pausenmenü ...
-        open_admin_window()                    # ... und das Admin-Fenster öffnen
+        open_money_editor()
         return
     code_status = ("Please enter a code.", False) if not code else (f"Unknown code: {code}", False)
     code_entry.select_range(0, "end")
     code_entry.focus_set()
     redraw_pause_content()
 
-# ---------------------------------------------------------------- Admin-Fenster (Geld bearbeiten)
-def close_admin_window():
-    global admin_window
-    win = admin_window
-    admin_window = None
-    if win is not None:
-        try:
-            win.destroy()
-        except tk.TclError:
-            pass
-        root.focus_set()
+def open_money_editor():
+    """Admin: Pausen-Matte zeigt ein Feld, in dem man sein Geld (in €) direkt setzen kann."""
+    global pause_panel, code_status
+    pause_panel = "money"
+    code_status = None
+    code_entry.delete(0, "end")
+    code_entry.insert(0, f"{(0 if admin_infinite_money else money) / 100:.2f}")
+    code_entry.select_range(0, "end")
+    code_entry.icursor("end")
+    code_entry.focus_set()
+    redraw_pause_content()
 
-def open_admin_window():
-    """Eigenes Fenster, in dem man sein Geld (in €) direkt setzen kann."""
-    global admin_window
-    if admin_window is not None:
-        try:
-            admin_window.lift()
-            return
-        except tk.TclError:
-            admin_window = None
-
-    bg = "#4a2a12"
-    win = tk.Toplevel(root)
-    win.title("Admin")
-    win.configure(bg=bg)
-    win.resizable(False, False)
-    win.transient(root)
-    win.grab_set()
-
-    dw, dh = 320, 185
-    rx, ry = root.winfo_rootx(), root.winfo_rooty()
-    rw, rh = root.winfo_width(), root.winfo_height()
-    win.geometry(f"{dw}x{dh}+{rx + (rw - dw) // 2}+{ry + (rh - dh) // 2}")
-
-    tk.Label(win, text="Edit Money", bg=bg, fg=CREAM, font=("Georgia", 15, "bold")).pack(pady=(14, 4))
-    tk.Label(win, text="Amount in € (e.g. 12.50)", bg=bg, fg="#f2c75a", font=("Arial", 9, "bold")).pack()
-
-    entry = tk.Entry(win, width=20, justify="center", bg="#2e1a0c", fg=CREAM,
-                     insertbackground=CREAM, relief="flat", font=("Arial", 12, "bold"),
-                     highlightthickness=2, highlightbackground="#c9a064", highlightcolor="#f2c75a")
-    entry.pack(pady=6, ipady=3)
-    entry.insert(0, f"{(0 if admin_infinite_money else money) / 100:.2f}")
-    entry.select_range(0, "end")
-    entry.focus_set()
-
-    status_lbl = tk.Label(win, text="", bg=bg, fg="#f2c75a", font=("Arial", 9, "bold"))
-    status_lbl.pack(pady=(0, 4))
-
-    def set_money(event=None):
-        global money, admin_infinite_money
-        raw = entry.get().replace("€", "").replace(" ", "").replace(",", ".")
-        try:
-            value_ct = int(round(float(raw) * 100))
-            if not (0 <= value_ct <= MAX_EDIT_MONEY_CT):
-                raise ValueError
-        except (ValueError, OverflowError):
-            status_lbl.config(text="Please enter a valid amount.", fg="#ff9a8a")
-            entry.select_range(0, "end")
-            entry.focus_set()
-            return
-        money = value_ct
-        admin_infinite_money = False              # alter "unendlich Geld"-Modus wird damit beendet
-        status_lbl.config(text=f"Money set to {money / 100:.2f} €", fg="#68d391")
-        redraw_all()
-        save_game()
-
-    btn_row = tk.Frame(win, bg=bg)
-    btn_row.pack(pady=(2, 10))
-    tk.Button(btn_row, text="Set", command=set_money, bg="#6b3e1d", fg=CREAM,
-              activebackground="#8a5a2b", activeforeground=CREAM, relief="flat",
-              font=("Arial", 10, "bold"), padx=16, pady=3).pack(side="left", padx=6)
-    tk.Button(btn_row, text="Close", command=close_admin_window, bg=bg, fg="#c9a064",
-              activebackground="#6b3e1d", activeforeground=CREAM, relief="flat",
-              font=("Arial", 10, "bold"), padx=16, pady=3).pack(side="left", padx=6)
-
-    entry.bind("<Return>", set_money)
-    win.bind("<Escape>", lambda e: (close_admin_window(), "break")[1])
-    win.protocol("WM_DELETE_WINDOW", close_admin_window)
-    admin_window = win
+def submit_money():
+    global money, admin_infinite_money, code_status
+    raw = code_entry.get().replace("€", "").replace(" ", "").replace(",", ".")
+    try:
+        value_ct = int(round(float(raw) * 100))
+        if not (0 <= value_ct <= MAX_EDIT_MONEY_CT):
+            raise ValueError
+    except (ValueError, OverflowError):
+        code_status = ("Please enter a valid amount (e.g. 12.50).", False)
+        code_entry.select_range(0, "end")
+        code_entry.focus_set()
+        redraw_pause_content()
+        return
+    money = value_ct
+    admin_infinite_money = False              # alter "unendlich Geld"-Modus wird damit beendet
+    code_status = (f"Money set to {fmt_money(money)}", True)
+    redraw_all()
+    save_game()
+    root.after(800, lambda: close_code_dialog() if pause_panel == "money" else None)
 
 def draw_volume_slider(c, key, label, value, cx, y, width, tags, registry):
     """Lautstärkeregler direkt auf dem Canvas (Klicken oder Ziehen auf der Schiene)."""
@@ -1813,7 +1859,7 @@ def draw_pause_content():
     y0 = my - bh / 2
     pause_menu_buttons = {}
 
-    title = {"settings": "Settings", "code": "Enter Code"}.get(pause_panel, "Paused")
+    title = {"settings": "Settings", "code": "Enter Code", "money": "Edit Money"}.get(pause_panel, "Paused")
     tfont = ("Georgia", max(10, int(24 * s)), "bold")
     c.create_text(mx + 2 * s, y0 + 26 * s + 2 * s, text=title, fill="#4a0c12", font=tfont, tags=tags)
     c.create_text(mx, y0 + 26 * s, text=title, fill=CREAM, font=tfont, tags=tags)
@@ -1829,7 +1875,7 @@ def draw_pause_content():
         draw_volume_slider(c, "slider:music", "Music", music_volume, mx, y0 + 86 * s, btn_w, tags, pause_menu_buttons)
         draw_volume_slider(c, "slider:sfx", "Sound Effects", sfx_volume, mx, y0 + 140 * s, btn_w, tags, pause_menu_buttons)
         button("back", mx - 90 * s, y0 + 176 * s, 180 * s, "Back")
-    elif pause_panel == "code":
+    elif pause_panel in ("code", "money"):
         ey = y0 + 82 * s
         if code_entry is not None:
             code_entry.config(font=font("Arial", 12, True))
@@ -1841,17 +1887,17 @@ def draw_pause_content():
             msg, ok = code_status
             c.create_text(mx, y0 + 122 * s, text=msg, fill="#68d391" if ok else "#ffd0c8",
                           font=font("Arial", 9, True), width=300 * s, tags=tags)
+        elif pause_panel == "money":
+            c.create_text(mx, y0 + 122 * s, text="Amount in € (e.g. 12.50)", fill="#f2c75a",
+                          font=font("Arial", 9, True), tags=tags)
         half = 125 * s
-        button("submit", mx - half - 5 * s, y0 + 150 * s, half, "Confirm")
+        button("submit", mx - half - 5 * s, y0 + 150 * s, half, "Set" if pause_panel == "money" else "Confirm")
         button("back", mx + 5 * s, y0 + 150 * s, half, "Back")
     else:
         button("resume", mx - btn_w / 2, y0 + 48 * s, btn_w, "Resume")
         button("code", mx - btn_w / 2, y0 + 83 * s, btn_w, "Code")
         button("settings", mx - btn_w / 2, y0 + 118 * s, btn_w, "Settings")
         button("home", mx - btn_w / 2, y0 + 153 * s, btn_w, "Main Menu")
-
-def pause_hit(x, y):
-    return (x - pause_btn["x"]) ** 2 + (y - pause_btn["y"]) ** 2 <= pause_btn["r"] ** 2
 
 def toggle_pause(event=None):
     global paused
@@ -1860,8 +1906,7 @@ def toggle_pause(event=None):
     paused = not paused
     if not paused:
         close_code_dialog()
-        close_settings_dialog()
-        close_admin_window()
+        close_settings_dialog()                # das Admin-Fenster bleibt beim Weiterspielen offen
     draw_ui()
     canvas.tag_raise("pause")
 
@@ -2010,7 +2055,29 @@ def save_game():
         save_data["slots"][current_slot] = snapshot()
     write_file()
 
+REBIRTH_POS_START = (110, 0)      # vor dem 1. Rebirth: rechts vom Deck, hängt am Deck
+REBIRTH_POS_LATER = (110, -110)   # ab dem 1. Rebirth: rechts von "Große Zahlen", hängt an "Große Zahlen"
+
+def apply_rebirth_layout():
+    """Hängt den Rebirth-Knoten je nach Anzahl der Rebirths an das Deck (noch kein Rebirth)
+    oder an "Große Zahlen" (ab dem 1. Rebirth) und baut die Animations-Tabellen der Kanten neu auf."""
+    later = rebirth_tokens >= 1
+    parent, other = ("high_cards", "unlock_deck") if later else ("unlock_deck", "high_cards")
+    if "rebirth" in SKILLS[other]["edges"]:
+        SKILLS[other]["edges"].remove("rebirth")
+    if "rebirth" not in SKILLS[parent]["edges"]:
+        SKILLS[parent]["edges"].append("rebirth")
+    SKILLS["rebirth"]["ox"], SKILLS["rebirth"]["oy"] = REBIRTH_POS_LATER if later else REBIRTH_POS_START
+    keys = [(sid, t) for sid, d in SKILLS.items() for t in d["edges"]]
+    for table in (color_anim, edge_anim):
+        for key in list(table):
+            if key not in keys:
+                del table[key]
+        for key in keys:
+            table.setdefault(key, 0.0)
+
 def sync_animations():
+    apply_rebirth_layout()
     for key in color_anim:
         color_anim[key] = color_target(key)
     for key in edge_anim:
@@ -2093,7 +2160,7 @@ def slot_info(i):
         return None
     try:
         is_inf = bool(data.get("admin_infinite_money", False)) or int(data["money"]) >= INFINITE_MONEY // 2
-        geld_txt = "∞ €" if is_inf else f"{int(data['money']) / 100:.2f} €"
+        geld_txt = "∞ €" if is_inf else fmt_money(int(data['money']))
         # nur Fähigkeiten zählen, die es im Spiel noch gibt
         n = sum(1 for sid, d in data.get("skills", {}).items()
                 if sid in SKILLS and (d.get("unlocked") or d.get("level", 0) > 0))
@@ -2121,9 +2188,9 @@ def autosave():
     root.after(5000, autosave)
 
 def quit_app(event=None):
+    run_mat_swap_mid()                         # laufenden Rebirth noch abschließen, bevor gespeichert wird
     close_code_dialog()
     close_settings_dialog()
-    close_admin_window()
     if screen == "game":
         save_game()
     else:
@@ -2192,7 +2259,6 @@ def set_screen(name):
     global screen, home_hover, confirm_delete, cursor_state
     close_code_dialog()
     close_settings_dialog()
-    close_admin_window()
     cursor_state = ""
     finish_rename(True)
     screen = name
@@ -2300,7 +2366,7 @@ def draw_menu_buttons():
         menu_button("play", top + 275 * s, bw, bh, "Play", dx=-col)
         menu_button("settings", top + 275 * s, bw, bh, "Settings", dx=col)
         menu_button("credits", top + 350 * s, bw, bh, "Credits", dx=-col)
-        menu_button("quit", top + 350 * s, bw, bh, "Quit", dx=col)
+        menu_button("quit", top + 350 * s, bw, bh, "Leave", dx=col)
     elif screen == "credits":
         menu_button("back", top + 392 * s, 180, 38, "Back", size=13)
     elif screen == "settings":
@@ -2378,9 +2444,9 @@ def home_click(event):
 def go_home(event=None):
     if screen == "home" or renaming is not None:
         return
+    run_mat_swap_mid()                         # laufenden Rebirth noch abschließen, bevor gespeichert wird
     close_code_dialog()
     close_settings_dialog()
-    close_admin_window()
     if screen == "game":
         save_game()
     set_screen("home")
@@ -2418,19 +2484,17 @@ def trigger_tooltip(sid):
         redraw_all()
 
 def on_mouse_move(event):
-    global target_hovered_skill, hover_timer, tooltip_active_skill, mouse_pos, anim_job, pause_hover, swap_hover, cursor_state
+    global target_hovered_skill, hover_timer, tooltip_active_skill, mouse_pos, anim_job, swap_hover, cursor_state
     if screen != "game":
         home_motion(event)
         return
-    over = pause_hit(event.x, event.y)
     over_swap = swap_hit(event.x, event.y) and not paused
     over_card = (not paused) and is_skill_unlocked("unlock_deck") and card_hit(event.x, event.y)
     over_pause_btn = paused and any(x0 <= event.x <= x1 and y0 <= event.y <= y1 for x0, y0, x1, y1 in pause_menu_buttons.values())
-    if over != pause_hover or over_swap != swap_hover:
-        pause_hover = over
+    if over_swap != swap_hover:
         swap_hover = over_swap
         draw_ui()
-    want = "hand2" if (over or over_swap or over_card or over_pause_btn) else ""
+    want = "hand2" if (over_swap or over_card or over_pause_btn) else ""
     if want != cursor_state:                      # Hand-Zeiger nur über klickbaren Dingen
         cursor_state = want
         canvas.config(cursor=want)
@@ -2590,10 +2654,6 @@ def handle_click(event):
     if screen != "game":
         home_click(event)
         return
-    if pause_hit(event.x, event.y):
-        toggle_pause()
-        return
-
     if paused:
         for btn_name, (x0, y0, x1, y1) in list(pause_menu_buttons.items()):
             if x0 <= event.x <= x1 and y0 <= event.y <= y1:
@@ -2610,7 +2670,7 @@ def handle_click(event):
                 elif btn_name == "submit":
                     submit_code()
                 elif btn_name == "back":
-                    if pause_panel == "code":
+                    if pause_panel in ("code", "money"):
                         close_code_dialog()
                     else:
                         close_settings_dialog()
@@ -2646,14 +2706,12 @@ def handle_click(event):
                 reachable = is_skill_reachable(sid)
                 current_cost = get_skill_cost(data)
 
+                if sid == "rebirth" and mat_swap_anim["active"]:
+                    return                       # Rebirth läuft gerade schon (kein Doppelklick)
                 if reachable and money >= current_cost:
                     play_unlock_sound()
                     if sid == "rebirth":
-                        rebirth_tokens += 1
-                        reset_skill_tree_on_rebirth()
-                        redraw_all()
-                        kick_anim()
-                        save_game()
+                        start_rebirth_flash()
                         return
 
                     if admin_infinite_money:
@@ -2734,7 +2792,7 @@ def on_escape(event=None):
     if screen != "game":
         end_fullscreen()
         return
-    if paused and pause_panel == "code":
+    if paused and pause_panel in ("code", "money"):
         close_code_dialog()
     elif paused and pause_panel == "settings":
         close_settings_dialog()
