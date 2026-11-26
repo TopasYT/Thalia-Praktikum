@@ -110,7 +110,7 @@ swap_angle = 0.0                 # aktuelle Drehung des Symbols im Wechsel-Knopf
 swap_job = None                  # laufende Dreh-Animation
 swap_btn = {"x": -100.0, "y": -100.0, "r": 0.0}   # Lage des Wechsel-Knopfs
 MAT_SWAP_FRAMES = 22             # Dauer der Flash-Animation (Rebirth) in Frames (~0,35 s)
-SWIRL_FRAMES = 31                # Dauer der Wirbel-Animation beim Tree-Wechsel in Frames (~0,5 s)
+SWIRL_FRAMES = 21                # Dauer der Wirbel-Animation beim Tree-Wechsel in Frames (~0,34 s, läuft nach Uhrzeit)
 SWIRL_COVER_AT = 1.0             # Anteil der Animation, nach dem der Wirbel die ganze Matte füllt
 mat_swap_anim = {"active": False, "frame": 0, "from_mode": "skills", "to_mode": "skills",
                  "style": "flash",  # "flash" = Leuchten (Rebirth), "swirl" = Wirbel vom Knopf (Tree-Wechsel)
@@ -891,10 +891,25 @@ def draw_mat_flash_overlay(t_raw, to_mode):
 
 _swirl_cache = {"key": None, "mask": None, "base": None}
 _swirl_photo = None
-SWIRL_ARMS = 5                   # Anzahl der Wirbelarme
-SWIRL_TWIST = 2.4                # wie stark sich die Arme krümmen (Bogenmaß von innen nach außen)
+SWIRL_ARMS = 5                   # Anzahl der großen Wirbelarme
+SWIRL_TWIST = 2.4                # wie stark sich die großen Arme krümmen (Bogenmaß von innen nach außen)
 SWIRL_SPIN = 3.2                 # wie weit sich der Wirbel während der Animation dreht (Bogenmaß)
 SWIRL_EDGE_W = 2.0               # Breite der dunklen Kante um den Wirbel
+SWIRL_SMALL_LEN = 0.45           # kleine Spitzen zwischen den großen Armen: Länge relativ zu den großen
+SWIRL_SMALL_W = 0.35             # ... und Breite an der Basis relativ zu den großen
+# Unruhige Kante des Kerns, damit man keinen Kreis erkennt: (Zacken rundum, Stärke, Drehtempo)
+SWIRL_WOBBLE = ((3, 0.06, 1.7), (7, 0.035, -2.3), (12, 0.02, 3.1))
+SWIRL_WOBBLE_MIN = 1.0 - sum(w[1] for w in SWIRL_WOBBLE)    # kleinster Kernradius (Anteil)
+SWIRL_MASK_SCALE = 0.5           # Wirbel-Maske in halber Auflösung rechnen (schneller, weichere Kante)
+
+def _swirl_core_poly(cx, cy, r, spin, steps=72):
+    """Kern des Wirbels: grob rund, aber mit wandernden Beulen statt einer glatten Kreiskante."""
+    pts = []
+    for j in range(steps):
+        a = 2 * math.pi * j / steps
+        f = 1.0 + sum(amp * math.sin(n * a + sp * spin) for n, amp, sp in SWIRL_WOBBLE)
+        pts.append((cx + r * f * math.cos(a), cy + r * f * math.sin(a)))
+    return pts
 
 def _swirl_poly(cx, cy, r0, r1, a0, twist, w_base, steps=22):
     """Ein gebogener Wirbelarm von Radius r0 bis r1, an der Basis w_base breit, zur Spitze schmal."""
@@ -925,22 +940,36 @@ def swirl_geometry(t_raw):
     s, bx, cy = layout["s"], layout["bx"], layout["cy"]
     mw, mh = MAT_W * s, MAT_H * s
     u = min(1.0, t_raw / SWIRL_COVER_AT)
-    grow = 0.05 + 0.95 * u ** 1.6                          # startet klein am Knopf, wächst immer schneller
+    grow = 0.05 + 0.95 * _smootherstep(u)                  # sanft anlaufen, schnell wachsen, weich auslaufen
     ccx, ccy = bx + mw / 2 - 30 * s, cy - mh / 2 + 30 * s
-    r_full = math.hypot(mw - 30 * s, mh - 30 * s) * 1.08    # bis zur entferntesten Ecke
+    # bis zur entferntesten Ecke - auch an der engsten Stelle der unruhigen Kernkante
+    r_full = math.hypot(mw - 30 * s, mh - 30 * s) * 1.03 / SWIRL_WOBBLE_MIN
     core = r_full * grow
     tip = core * 1.3 + 22 * s * (1.0 - grow)
-    spin = SWIRL_SPIN * t_raw
-    arms = [_swirl_poly(ccx, ccy, core * 0.35, tip, spin + 2 * math.pi * k / SWIRL_ARMS, SWIRL_TWIST, tip * 0.55)
-            for k in range(SWIRL_ARMS)]
-    return {"cx": ccx, "cy": ccy, "core": core, "tip": tip, "spin": spin, "arms": arms, "covered": u >= 1.0}
+    spin = SWIRL_SPIN * (1.0 - (1.0 - min(1.0, t_raw)) ** 2)   # dreht schnell los und läuft weich aus
+
+    r0 = core * 0.35
+    rate = SWIRL_TWIST / max(tip - r0, 1e-6)               # Krümmung pro Pixel Radius (gilt für alle Arme)
+    arms = []
+    for k in range(SWIRL_ARMS):
+        a_big = spin + 2 * math.pi * k / SWIRL_ARMS
+        arms.append(_swirl_poly(ccx, ccy, r0, tip, a_big, SWIRL_TWIST, tip * 0.55))
+        # kleine Spitze genau zwischen zwei großen Armen, gleich gekrümmt (läuft parallel mit)
+        r0s = core * 0.6
+        r1s = core + (tip - core) * SWIRL_SMALL_LEN
+        a_small = a_big + math.pi / SWIRL_ARMS - rate * (r0s - r0)
+        arms.append(_swirl_poly(ccx, ccy, r0s, r1s, a_small, rate * (r1s - r0s), tip * 0.55 * SWIRL_SMALL_W, steps=14))
+    core_poly = _swirl_core_poly(ccx, ccy, core, spin)
+    return {"cx": ccx, "cy": ccy, "core": core, "core_poly": core_poly, "tip": tip, "spin": spin,
+            "arms": arms, "covered": u >= 1.0}
 
 def point_in_swirl(x, y, g):
-    if g["covered"] or (x - g["cx"]) ** 2 + (y - g["cy"]) ** 2 <= g["core"] ** 2:
+    d2 = (x - g["cx"]) ** 2 + (y - g["cy"]) ** 2
+    if g["covered"] or d2 <= (g["core"] * SWIRL_WOBBLE_MIN) ** 2:
         return True
-    if (x - g["cx"]) ** 2 + (y - g["cy"]) ** 2 > g["tip"] ** 2:
+    if d2 > g["tip"] ** 2:
         return False
-    return any(_point_in_poly(x, y, arm) for arm in g["arms"])
+    return _point_in_poly(x, y, g["core_poly"]) or any(_point_in_poly(x, y, arm) for arm in g["arms"])
 
 def _rounded_rect_path(L, T, R, B, r, step=2.0):
     """Punkte entlang des Umrisses eines abgerundeten Rechtecks (für die gestrichelte Naht)."""
@@ -1007,18 +1036,20 @@ def draw_mat_swirl_overlay(t_raw, from_mode, to_mode):
         _swirl_cache["base"] = _old_mat_image(w_px, h_px, x0, y0, from_mode)
         _swirl_cache["key"] = key
 
-    # Loch in Wirbelform (Kern + Arme)
-    hole = Image.new("L", (w_px, h_px), 0)
+    # Loch in Wirbelform (Kern + Arme) - in halber Auflösung gerechnet und danach hochskaliert:
+    # spart pro Frame etwa drei Viertel der Rechenzeit und glättet die Kanten
+    q = SWIRL_MASK_SCALE
+    sw, sh = max(1, int(round(w_px * q))), max(1, int(round(h_px * q)))
+    hole = Image.new("L", (sw, sh), 0)
     hd = ImageDraw.Draw(hole)
-    r = g["core"]
-    hd.ellipse([g["cx"] - x0 - r, g["cy"] - y0 - r, g["cx"] - x0 + r, g["cy"] - y0 + r], fill=255)
-    for arm in g["arms"]:
-        hd.polygon([(x - x0, y - y0) for x, y in arm], fill=255)
+    for poly in [g["core_poly"]] + g["arms"]:
+        hd.polygon([((x - x0) * q, (y - y0) * q) for x, y in poly], fill=255)
 
     # dunkle Kante rund um den Wirbel (dunkelblau bzw. dunkellila je nach neuem Tree)
-    band = max(1, int(round(SWIRL_EDGE_W * s)))
-    outline = hole.filter(ImageFilter.MaxFilter(2 * band + 1)).filter(ImageFilter.GaussianBlur(0.7 * s))
-    hole = hole.filter(ImageFilter.GaussianBlur(0.7 * s))
+    band = max(1, int(round(SWIRL_EDGE_W * s * q)))
+    blur = ImageFilter.GaussianBlur(max(0.4, 0.7 * s * q))
+    outline = hole.filter(ImageFilter.MaxFilter(2 * band + 1)).filter(blur).resize((w_px, h_px), Image.BILINEAR)
+    hole = hole.filter(blur).resize((w_px, h_px), Image.BILINEAR)
 
     img = _swirl_cache["base"].copy()
     img.paste(_hex_to_rgb(TREE_PALETTES[to_mode]["border"]) + (255,), (0, 0), outline)
@@ -1275,7 +1306,11 @@ def step_mat_swap():
         canvas.delete("oldtree")
         run_mat_swap_mid()
         return
-    mat_swap_anim["frame"] += 1
+    if mat_swap_anim.get("style") == "swirl" and mat_swap_anim.get("t0") is not None:
+        # Wirbel läuft nach der Uhr: ein langsamer Frame bremst die Animation nicht, sie springt nur weiter
+        mat_swap_anim["frame"] = (time.perf_counter() - mat_swap_anim["t0"]) * 1000.0 / DELAY
+    else:
+        mat_swap_anim["frame"] += 1
     t_raw, _, _, t_mode = mat_swap_progress()
     switch_at = mat_swap_switch_at()
     if t_raw >= switch_at and tree_mode != t_mode:
@@ -1316,6 +1351,7 @@ def toggle_tree(event=None):
     mat_swap_anim["tint"] = None
     mat_swap_anim["peak"] = None
     mat_swap_anim["on_mid"] = None
+    mat_swap_anim["t0"] = time.perf_counter()
     if PIL_OK:
         tree_mode = next_mode                  # neuer Tree ist sofort aktiv und im Wirbel zu sehen
 
@@ -2558,13 +2594,18 @@ def draw_menu():
     c.create_text(mx, top + ty * s, text=title, fill=CREAM, font=title_font, tags="home")
 
     if screen == "credits":
-        for i, (role, name) in enumerate((("MUSIC", "ZephirMusik"), ("GAME", "TopasYT"))):
-            yy = top + (150 + i * 90) * s
+        credits = (("MUSIC", "ZephirMusik", "downloaded from Pixabay"),
+                   ("GAME", "TopasYT", ""),
+                   ("ASSISTED BY", "Claude", "AI by Anthropic"))
+        for i, (role, name, note) in enumerate(credits):
+            yy = top + (112 + i * 82) * s
             c.create_text(mx, yy, text=role, fill="#f2c75a", font=font("Arial", 12, True), tags="home")
-            c.create_text(mx + 1.5 * s, yy + 36 * s + 1.5 * s, text=name, fill="#4a0c12",
+            c.create_text(mx + 1.5 * s, yy + 32 * s + 1.5 * s, text=name, fill="#4a0c12",
                           font=("Georgia", max(10, int(26 * s)), "bold"), tags="home")
-            c.create_text(mx, yy + 36 * s, text=name, fill=CREAM,
+            c.create_text(mx, yy + 32 * s, text=name, fill=CREAM,
                           font=("Georgia", max(10, int(26 * s)), "bold"), tags="home")
+            if note:
+                c.create_text(mx, yy + 58 * s, text=note, fill="#e0a0a5", font=font("Arial", 10, True), tags="home")
 
     if not SAVE_FILE or not save_ok:
         hint = "Warning: game cannot be saved (folder not writable)"
