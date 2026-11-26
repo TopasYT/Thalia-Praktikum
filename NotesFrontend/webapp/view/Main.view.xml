@@ -19,6 +19,18 @@
 						wrapping="true"
 					/>
 				</f:heading>
+				<f:breadcrumbs>
+					<Breadcrumbs
+						links="{ViewModel>/breadcrumbs}"
+						currentLocationText="{ViewModel>/currentFolder}"
+						visible="{= !!${ViewModel>/path} }"
+					>
+						<Link
+							text="{ViewModel>text}"
+							press="onBreadcrumbPress"
+						/>
+					</Breadcrumbs>
+				</f:breadcrumbs>
 				<f:actions>
 					<Button
 						icon="sap-icon://refresh"
@@ -43,7 +55,10 @@
 					id="notesTable"
 					items="{
 						path: 'ViewModel>/notes',
-						sorter: { path: 'name' }
+						sorter: [
+							{ path: 'folder', descending: true },
+							{ path: 'name' }
+						]
 					}"
 					busy="{ViewModel>/busy}"
 					busyIndicatorDelay="0"
@@ -114,14 +129,20 @@
 					</columns>
 					<items>
 						<ColumnListItem
-							type="Active"
+							type="{
+								path: 'ViewModel>folder',
+								formatter: '.formatItemType'
+							}"
 							press="onNotePress"
 						>
 							<cells>
 								<HBox alignItems="Center">
 									<core:Icon
 										src="{
-											path: 'ViewModel>extension',
+											parts: [
+												'ViewModel>extension',
+												'ViewModel>folder'
+											],
 											formatter: '.formatNoteIcon'
 										}"
 										class="sapUiSmallMarginEnd"
@@ -133,7 +154,10 @@
 								</HBox>
 								<ObjectStatus
 									text="{
-										path: 'ViewModel>extension',
+										parts: [
+											'ViewModel>extension',
+											'ViewModel>folder'
+										],
 										formatter: '.formatExtension'
 									}"
 								/>
@@ -152,6 +176,7 @@
 										icon="sap-icon://download"
 										tooltip="{i18n>action.download}"
 										type="Transparent"
+										visible="{= !${ViewModel>folder} }"
 										press="onDownloadPress"
 									/>
 								</HBox>

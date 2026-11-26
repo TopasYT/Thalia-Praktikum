@@ -15,7 +15,7 @@
     "description": "{{appDescription}}",
     "dataSources": {
       "notesApi": {
-        "uri": "../api/notes/",
+        "uri": "../api/notes",
         "type": "JSON"
       }
     }
@@ -83,7 +83,7 @@
       "routes": [
         {
           "name": "Main",
-          "pattern": "",
+          "pattern": ":path*:",
           "target": "Main"
         }
       ],

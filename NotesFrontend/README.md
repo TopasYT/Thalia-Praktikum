@@ -36,24 +36,45 @@ Verbindungen zum Backend:
 | `util/ThemeHandler.ts`                            | Schaltet bei Änderung der System-Einstellung live zwischen den Themes um          |
 | `controller/BaseController.ts`                    | Hilfsfunktionen für alle Controller (Models, i18n, Router, Dialoge)               |
 | `controller/FormatterController.ts`               | Formatter (Dateityp, Icon, Anzahl)                                                |
-| `controller/Main.controller.ts`                   | Logik der Hauptseite: Laden, Suche, Filter, Vorschau, Download                    |
+| `controller/Main.controller.ts`                   | Logik der Hauptseite: Laden, Ordner-Navigation, Suche, Filter, Vorschau, Download |
 | `view/Main.view.xml`                              | Hauptseite (`sap.f.DynamicPage` mit Tabelle)                                      |
-| `view/fragment/dialog/PreviewDialog.fragment.xml` | Vorschau-Dialog für Textdateien                                                   |
+| `view/fragment/dialog/PreviewDialog.fragment.xml` | Vorschau-Dialog für Text, Bilder und Audio                                        |
 | `model/`                                          | Model-Fabrik (`models.ts`) und Typen                                              |
 | `i18n/i18n.properties`                            | Alle Texte (Deutsch)                                                              |
 | `css/style.css`                                   | Wenig eigenes CSS, nur mit Theming-Variablen (`var(--sap…)`), keine festen Farben |
 
 ## Funktionen
 
-- Liste aller Notizen-Dateien (`GET /api/notes`)
-- Suche im Dateinamen und Filter nach Dateityp
-- Vorschau von Textdateien (`.md`, `.abap`, `.txt`, …) im Dialog
-- Download jeder Datei (`GET /api/notes/{name}`)
+- Liste aller Dateien und Ordner im Notizen-Ordner. Ordner stehen oben.
+- Ordner öffnen, beliebig tief. Der Ordner steht in der Adresse (z. B. `…/notes/#/Images/2025`), dadurch
+  funktionieren der Zurück-Knopf des Browsers, Lesezeichen und F5.
+- Pfad-Navigator (Breadcrumbs) über der Tabelle, z. B. `Notizen > Images > 2025`
+- Suche im Namen und Filter nach Dateityp, jeweils im geöffneten Ordner. Ordner bleiben beim Typfilter sichtbar.
+- Vorschau im Dialog:
+  - Text (`.md`, `.abap`, `.txt`, …)
+  - Bilder (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.svg`), verkleinert auf die Dialoggröße
+  - Audio (`.mp3`, `.wav`, `.ogg`, `.m4a`, `.aac`, `.flac`) mit dem Player des Browsers, ohne Autoplay,
+    stoppt beim Schließen. Welche Formate abspielbar sind, hängt vom Browser ab.
+- Download jeder Datei, auch aus Unterordnern
 - Folgt automatisch dem Hell-/Dunkelmodus von Browser bzw. Betriebssystem, auch beim Umschalten zur Laufzeit
 - Responsiv für Desktop und Mobilgeräte
 
-Anlegen, Bearbeiten und Löschen gibt es nicht: Die bestehende REST-API bietet dafür
-keine Endpunkte, und das Backend sollte nicht verändert werden.
+Anlegen, Bearbeiten und Löschen gibt es nicht, weil die REST-API dafür keine Endpunkte bietet.
+
+### REST-API des Backends (`NotesController.java`)
+
+| Aufruf                                       | Antwort                                                                    |
+| -------------------------------------------- | -------------------------------------------------------------------------- |
+| `GET /api/notes`                             | Inhalt des Notizen-Ordners, z. B. `[{"name":"Audios","folder":true},…]`    |
+| `GET /api/notes?path=Images/2025`            | Inhalt eines Unterordners                                                  |
+| `GET /api/notes/ABAP.md`                     | Datei als Download                                                         |
+| `GET /api/notes/Images/2025/bild.png`        | Datei aus einem Unterordner als Download                                   |
+| `GET /api/notes/Images/bild.png?inline=true` | Datei zum Anzeigen (Vorschau): richtiger Dateityp, `inline` statt Download |
+
+Ordner stehen in der Liste zuerst. Einträge, die mit `.` beginnen, werden ausgeblendet. Pfade außerhalb
+des Notizen-Ordners (`../`, absolute Pfade) und nicht vorhandene Ordner bzw. Dateien ergeben `404`.
+Bei `?inline=true` sendet das Backend zusätzlich `X-Content-Type-Options: nosniff` und eine
+`Content-Security-Policy` mit `sandbox`. Dadurch laufen keine Skripte aus SVG- oder HTML-Dateien.
 
 ## Setup
 

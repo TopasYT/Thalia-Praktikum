@@ -11,11 +11,39 @@
 		draggable="true"
 		busy="{ViewModel>/preview/busy}"
 		busyIndicatorDelay="0"
+		afterClose="onPreviewAfterClose"
 	>
+		<!-- Hinweis, wenn Bild/Audio nicht angezeigt werden kann -->
+		<MessageStrip
+			text="{ViewModel>/preview/error}"
+			type="Warning"
+			showIcon="true"
+			visible="{= !!${ViewModel>/preview/error} }"
+			class="sapUiSmallMargin"
+		/>
+		<!-- Text-Vorschau -->
 		<Text
 			text="{ViewModel>/preview/text}"
 			renderWhitespace="true"
+			visible="{= ${ViewModel>/preview/type} === 'text' }"
 			class="sapUiSmallMargin thaliaNotesPreviewText"
+		/>
+		<!-- Bild-Vorschau -->
+		<Image
+			src="{ViewModel>/preview/url}"
+			densityAware="false"
+			error="onPreviewMediaError"
+			visible="{= ${ViewModel>/preview/type} === 'image' &amp;&amp; !${ViewModel>/preview/error} }"
+			class="thaliaNotesPreviewImage"
+		/>
+		<!-- Audio-Vorschau (HTML-Player des Browsers, ohne Autoplay) -->
+		<core:HTML
+			content="{
+				path: 'ViewModel>/preview/url',
+				formatter: '.formatAudioHtml'
+			}"
+			afterRendering="onPreviewAudioRendered"
+			visible="{= ${ViewModel>/preview/type} === 'audio' &amp;&amp; !${ViewModel>/preview/error} }"
 		/>
 		<beginButton>
 			<Button

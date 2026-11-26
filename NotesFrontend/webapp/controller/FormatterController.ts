@@ -1,24 +1,42 @@
 import BaseController from "./BaseController";
+import encodeXML from "sap/base/security/encodeXML";
 
 /**
  * @namespace org.hperlickNotes.controller
  */
 export default class FormatterController extends BaseController {
   /**
-   * Gibt die Dateiendung für die Anzeige zurück, z. B. "md" -> "MD".
+   * Gibt den Typ für die Anzeige zurück, z. B. "md" -> "MD", bei Ordnern "Ordner".
    *
    * @param sExtension - Endung ohne Punkt aus dem ViewModel
+   * @param bFolder - true bei Ordnern
    */
-  public formatExtension(sExtension: string): string {
+  public formatExtension(sExtension: string, bFolder: boolean): string {
+    if (bFolder) {
+      return this.getI18nText("notes.folder");
+    }
     return sExtension ? sExtension.toUpperCase() : "–";
   }
 
   /**
-   * Gibt ein passendes Icon zur Dateiendung zurück.
+   * Zeilentyp: Ordner mit Pfeil ("Navigation"), Dateien nur anklickbar ("Active").
+   *
+   * @param bFolder - true bei Ordnern
+   */
+  public formatItemType(bFolder: boolean): string {
+    return bFolder ? "Navigation" : "Active";
+  }
+
+  /**
+   * Gibt ein passendes Icon zur Dateiendung zurück, bei Ordnern ein Ordner-Icon.
    *
    * @param sExtension - Endung ohne Punkt aus dem ViewModel
+   * @param bFolder - true bei Ordnern
    */
-  public formatNoteIcon(sExtension: string): string {
+  public formatNoteIcon(sExtension: string, bFolder: boolean): string {
+    if (bFolder) {
+      return "sap-icon://folder-blank";
+    }
     switch (sExtension) {
       case "md":
       case "txt":
@@ -48,6 +66,20 @@ export default class FormatterController extends BaseController {
       default:
         return "sap-icon://document";
     }
+  }
+
+  /**
+   * HTML für den Audio-Player in der Vorschau (OpenUI5 hat kein eigenes Audio-Control).
+   * Leere URL -> kein Player (dadurch stoppt die Wiedergabe beim Schließen).
+   *
+   * @param sUrl - URL der Audiodatei
+   */
+  public formatAudioHtml(sUrl: string): string {
+    if (!sUrl) {
+      return "";
+    }
+    // URL für HTML maskieren, damit Sonderzeichen im Dateinamen nichts kaputt machen
+    return `<audio class="thaliaNotesPreviewAudio" controls preload="metadata" src="${encodeXML(sUrl)}"></audio>`;
   }
 
   /**
