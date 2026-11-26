@@ -1,3 +1,7 @@
 **/target/**
 __pycache__/
 *.pyc
+**/node_modules/**
+
+# Build-Output der Notizen-App (wird per "npm run build:deploy" in NotesFrontend erzeugt)
+SpringbootServer/src/main/resources/static/notes/

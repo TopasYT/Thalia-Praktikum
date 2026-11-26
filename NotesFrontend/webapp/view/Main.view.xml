@@ -1,0 +1,165 @@
+<mvc:View
+	controllerName="org.hperlickNotes.controller.Main"
+	xmlns:mvc="sap.ui.core.mvc"
+	xmlns:core="sap.ui.core"
+	xmlns:f="sap.f"
+	displayBlock="true"
+	xmlns="sap.m"
+>
+	<f:DynamicPage
+		id="notesPage"
+		toggleHeaderOnTitleClick="false"
+	>
+		<f:title>
+			<f:DynamicPageTitle>
+				<f:heading>
+					<Title
+						text="{i18n>page.title}"
+						level="H1"
+						wrapping="true"
+					/>
+				</f:heading>
+				<f:actions>
+					<Button
+						icon="sap-icon://refresh"
+						text="{i18n>action.refresh}"
+						tooltip="{i18n>action.refresh}"
+						type="Transparent"
+						press="onRefreshPress"
+					/>
+				</f:actions>
+			</f:DynamicPageTitle>
+		</f:title>
+		<f:content>
+			<VBox>
+				<MessageStrip
+					text="{ViewModel>/error}"
+					type="Error"
+					showIcon="true"
+					visible="{= !!${ViewModel>/error} }"
+					class="sapUiSmallMarginBottom"
+				/>
+				<Table
+					id="notesTable"
+					items="{
+						path: 'ViewModel>/notes',
+						sorter: { path: 'name' }
+					}"
+					busy="{ViewModel>/busy}"
+					busyIndicatorDelay="0"
+					noDataText="{i18n>notes.noData}"
+					growing="true"
+					growingThreshold="100"
+					growingScrollToLoad="true"
+					updateFinished="onTableUpdateFinished"
+				>
+					<headerToolbar>
+						<OverflowToolbar>
+							<Title
+								text="{
+									path: 'ViewModel>/count',
+									formatter: '.formatNotesCount'
+								}"
+								level="H2"
+							/>
+							<ToolbarSpacer />
+							<SearchField
+								value="{ViewModel>/search}"
+								placeholder="{i18n>notes.searchPlaceholder}"
+								liveChange="onSearch"
+								search="onSearch"
+								width="16rem"
+							>
+								<layoutData>
+									<OverflowToolbarLayoutData
+										priority="NeverOverflow"
+										shrinkable="true"
+										minWidth="8rem"
+									/>
+								</layoutData>
+							</SearchField>
+							<Select
+								selectedKey="{ViewModel>/extension}"
+								items="{ViewModel>/extensions}"
+								change="onExtensionChange"
+								tooltip="{i18n>filter.typeTooltip}"
+							>
+								<core:Item
+									key="{ViewModel>key}"
+									text="{ViewModel>text}"
+								/>
+								<layoutData>
+									<OverflowToolbarLayoutData priority="Low" />
+								</layoutData>
+							</Select>
+						</OverflowToolbar>
+					</headerToolbar>
+					<columns>
+						<Column>
+							<Text text="{i18n>column.name}" />
+						</Column>
+						<Column
+							width="6rem"
+							minScreenWidth="Tablet"
+							demandPopin="true"
+						>
+							<Text text="{i18n>column.type}" />
+						</Column>
+						<Column
+							width="7rem"
+							hAlign="End"
+						>
+							<Text text="{i18n>column.actions}" />
+						</Column>
+					</columns>
+					<items>
+						<ColumnListItem
+							type="Active"
+							press="onNotePress"
+						>
+							<cells>
+								<HBox alignItems="Center">
+									<core:Icon
+										src="{
+											path: 'ViewModel>extension',
+											formatter: '.formatNoteIcon'
+										}"
+										class="sapUiSmallMarginEnd"
+									/>
+									<ObjectIdentifier
+										title="{ViewModel>title}"
+										text="{ViewModel>name}"
+									/>
+								</HBox>
+								<ObjectStatus
+									text="{
+										path: 'ViewModel>extension',
+										formatter: '.formatExtension'
+									}"
+								/>
+								<HBox
+									justifyContent="End"
+									renderType="Bare"
+								>
+									<Button
+										icon="sap-icon://show"
+										tooltip="{i18n>action.preview}"
+										type="Transparent"
+										visible="{ViewModel>previewable}"
+										press="onPreviewPress"
+									/>
+									<Button
+										icon="sap-icon://download"
+										tooltip="{i18n>action.download}"
+										type="Transparent"
+										press="onDownloadPress"
+									/>
+								</HBox>
+							</cells>
+						</ColumnListItem>
+					</items>
+				</Table>
+			</VBox>
+		</f:content>
+	</f:DynamicPage>
+</mvc:View>

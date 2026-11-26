@@ -1,0 +1,12 @@
+<mvc:View
+	controllerName="org.hperlickNotes.controller.App"
+	xmlns:mvc="sap.ui.core.mvc"
+	displayBlock="true"
+	xmlns="sap.m"
+>
+	<App
+		id="app"
+		busyIndicatorDelay="{AppVM>/busyIndicatorDelay}"
+		busy="{AppVM>/busy}"
+	/>
+</mvc:View>

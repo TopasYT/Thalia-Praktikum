@@ -1,0 +1,35 @@
+<core:FragmentDefinition
+	xmlns:core="sap.ui.core"
+	xmlns="sap.m"
+>
+	<Dialog
+		title="{ViewModel>/preview/name}"
+		contentWidth="60rem"
+		contentHeight="70vh"
+		stretch="{DeviceVM>/system/phone}"
+		resizable="true"
+		draggable="true"
+		busy="{ViewModel>/preview/busy}"
+		busyIndicatorDelay="0"
+	>
+		<Text
+			text="{ViewModel>/preview/text}"
+			renderWhitespace="true"
+			class="sapUiSmallMargin thaliaNotesPreviewText"
+		/>
+		<beginButton>
+			<Button
+				icon="sap-icon://download"
+				text="{i18n>action.download}"
+				press="onPreviewDownloadPress"
+			/>
+		</beginButton>
+		<endButton>
+			<Button
+				type="Emphasized"
+				text="{i18n>action.close}"
+				press="onPreviewClose"
+			/>
+		</endButton>
+	</Dialog>
+</core:FragmentDefinition>

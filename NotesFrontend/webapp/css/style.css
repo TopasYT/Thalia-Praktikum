@@ -1,0 +1,13 @@
+/* Nur Theming-Parameter (CSS-Variablen des UI5-Themes), keine festen Farben:
+   so passt sich alles automatisch an sap_horizon und sap_horizon_dark an. */
+
+/* Vorschau: Dateiinhalt in Festbreitenschrift auf leicht abgesetztem Hintergrund */
+.thaliaNotesPreviewText {
+  display: block;
+  padding: 0.75rem 1rem;
+  font-family: var(--sapFontFamily_Monospace, monospace);
+  color: var(--sapTextColor);
+  background-color: var(--sapNeutralBackground, var(--sapList_Background));
+  border-radius: var(--sapElement_BorderCornerRadius);
+  overflow-wrap: anywhere;
+}

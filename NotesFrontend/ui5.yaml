@@ -1,0 +1,27 @@
+specVersion: "3.0"
+metadata:
+  name: org.hperlicknotes
+type: application
+resources:
+  configuration:
+    paths:
+      webapp: webapp
+framework:
+  name: OpenUI5
+  version: 1.154.0
+  libraries:
+    - name: sap.ui.core
+    - name: sap.m
+    - name: sap.f
+    - name: sap.ui.layout
+    - name: themelib_sap_horizon
+server:
+  customMiddleware:
+    - name: ui5-tooling-transpile-middleware
+      afterMiddleware: compression
+    # Leitet /api/** an das lokal laufende Spring-Boot-Backend weiter (gleicher Origin => kein CORS)
+    - name: ui5-middleware-simpleproxy
+      afterMiddleware: compression
+      mountPath: /api
+      configuration:
+        baseUri: "http://localhost:8080/api"

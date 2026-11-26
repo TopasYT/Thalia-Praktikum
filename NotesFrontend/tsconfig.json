@@ -1,0 +1,21 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "bundler",
+    "skipLibCheck": true,
+    "allowJs": true,
+    "strict": true,
+    "preserveConstEnums": true,
+    "strictNullChecks": false,
+    "sourceMap": false,
+    "strictPropertyInitialization": false,
+    "rootDir": "./webapp",
+    "outDir": "./ts-comp-dist",
+    "paths": {
+      "org/hperlickNotes/*": ["./webapp/*"]
+    },
+    "types": ["@openui5/types"]
+  },
+  "include": ["./webapp/**/*"]
+}
