@@ -1174,6 +1174,25 @@ def draw_rebirth_view():
 def swap_visible():
     return rebirth_tokens >= 1
 
+def swap_under_flash():
+    """Während des lila Rebirth-Flashs liegt der Wechsel-Knopf unter dem Flash
+    (beim 1. Rebirth taucht er so erst auf, wenn der Flash wegblendet)."""
+    return (mat_swap_anim["active"] and mat_swap_anim.get("style") == "flash"
+            and mat_swap_anim.get("tint") == "rebirth")
+
+def raise_overlays():
+    """Stapelreihenfolge der Overlays ganz oben: Flash/Wirbel, alter Tree, Wechsel-Knopf, Pause."""
+    c = canvas
+    if swap_under_flash():
+        c.tag_raise("swapbtn")
+        c.tag_raise("matswap_fx")
+    else:
+        c.tag_raise("matswap_fx")
+    c.tag_raise("oldtree")
+    if not swap_under_flash():
+        c.tag_raise("swapbtn")
+    c.tag_raise("pause")
+
 def draw_swap_button():
     """Kleiner Knopf oben rechts in der Matte: wechselt zwischen Skill-Tree und Rebirth-Tree.
     Erscheint erst nach dem 1. Rebirth und hat jeweils die Farbe der anderen Matte."""
@@ -1212,6 +1231,8 @@ def draw_swap_button():
                          px + nx * 3.2 * u, py + ny * 3.2 * u,
                          px - nx * 3.2 * u, py - ny * 3.2 * u,
                          fill=ink, outline="", tags="swapbtn")
+    if swap_under_flash() and c.find_withtag("matswap_fx"):
+        c.tag_lower("swapbtn", "matswap_fx")                   # neu gezeichnet (z. B. Hover) -> trotzdem unter dem Flash
 
 def spin_swap(frame=0):
     """Dreht das Symbol einmal komplett (erst schnell, dann langsamer)."""
@@ -1272,10 +1293,7 @@ def step_mat_swap():
     draw_table()
     draw_skill_tree()
     draw_ui()
-    canvas.tag_raise("matswap_fx")
-    canvas.tag_raise("oldtree")
-    canvas.tag_raise("swapbtn")
-    canvas.tag_raise("pause")
+    raise_overlays()
     mat_swap_job = root.after(DELAY, step_mat_swap)
 
 def toggle_tree(event=None):
@@ -1904,10 +1922,7 @@ def redraw_all():
     draw_skill_tree()
     draw_card(current)
     draw_cooldown_bar()
-    canvas.tag_raise("matswap_fx")
-    canvas.tag_raise("oldtree")
-    canvas.tag_raise("swapbtn")
-    canvas.tag_raise("pause")
+    raise_overlays()
 
 def on_resize(event=None):
     global resize_job

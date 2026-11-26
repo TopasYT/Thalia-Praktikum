@@ -10,6 +10,20 @@ if errorlevel 1 (
     if errorlevel 1 goto :fehler
 )
 
+rem Pillow wird fuer den Wirbel beim Tree-Wechsel gebraucht und landet mit in der exe.
+rem Ohne Pillow wuerde die exe still auf den alten Flash zurueckfallen - daher hier pruefen.
+python -c "import PIL" >nul 2>&1
+if errorlevel 1 (
+    echo Pillow nicht gefunden, wird installiert ...
+    python -m pip install --upgrade pillow
+    if errorlevel 1 goto :fehler
+)
+python -c "from PIL import ImageTk" >nul 2>&1
+if errorlevel 1 (
+    echo FEHLER: Pillow ist installiert, aber ImageTk laesst sich nicht laden.
+    goto :fehler
+)
+
 python -m PyInstaller --noconfirm --clean --onefile --windowed --name CardCremental ^
   --icon "..\files\icon.ico" ^
   --add-data "..\files;files" ^
