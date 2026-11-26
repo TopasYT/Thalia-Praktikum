@@ -18,6 +18,7 @@ Bedienung:
     Gespeichert wird automatisch (alle 5 Sekunden, bei jedem Kauf, beim Zurückgehen und Beenden)
     Roter Knopf oben rechts         = Pause anhalten / fortsetzen (hält Ziehen und Kaufen an)
     Buttons im Pausenmenü         = Weiter spielen, Code eingeben, Settings, Zum Hauptmenü
+    Admin-Code im Code-Feld       = öffnet ein eigenes Admin-Fenster (Geld in € direkt setzen)
     Klick auf die Karte             = nächste Karte ziehen / aufdecken (nur wenn die Maus über der Karte ist;
                                       danach 2 Sekunden Zieh-Cooldown, per Skill bis auf 1 Sekunde)
     Schmale gelbe Matte in der Mitte = Liste der letzten Züge (neuester oben)
@@ -114,8 +115,12 @@ paused = False                   # Pause (Karten ziehen und Kaufen sind angehalt
 pause_hover = False              # Maus über dem Pause-Knopf?
 pause_btn = {"x": -100.0, "y": -100.0, "r": 0.0}   # Lage des Pause-Knopfs
 pause_menu_buttons = {}          # Klick-Bereiche im Pausen-Banner
-code_dialog = None               # offenes Eingabefenster für Codes
-settings_dialog = None           # offenes Einstellungsfenster (Musik & SFX)
+pause_panel = None               # Inhalt der Pausen-Matte: None = Pausenmenü, "settings" oder "code"
+admin_window = None              # eigenes Admin-Fenster zum Bearbeiten des Geldes (einziges Extra-Fenster)
+code_entry = None                # Eingabefeld für Codes (liegt direkt auf der Pausen-Matte)
+code_status = None               # (Meldung, ok) nach dem Bestätigen eines Codes
+slider_tracks = {}               # Lautstärkeregler: key -> (x links, x rechts) der Schiene
+dragging_slider = None           # Regler, der gerade mit der Maus gezogen wird
 music_volume = 0.5               # Hintergrundmusik-Lautstärke (0.0 .. 1.0, Standard mittig = 0.5)
 sfx_volume = 0.5                 # Soundeffekt-Lautstärke (0.0 .. 1.0, Standard mittig = 0.5)
 home_hover = None                # Knopf unter der Maus auf dem Startbildschirm
@@ -147,31 +152,31 @@ HIGH_CARD_VALUES = {
     "6": 60, "7": 70, "8": 80, "9": 90, "10": 100
 }
 
-FACE_CARD_NAMES = {"B": "Bube", "D": "Dame", "K": "König", "A": "Ass"}
+FACE_CARD_NAMES = {"B": "Jack", "D": "Queen", "K": "King", "A": "Ace"}
 
 # --- SKILL TREE DATENSTRUKTUR ---
 SKILLS = {
     "unlock_deck": {
-        "name": "Deck freischalten", "cost": 10, "icon": "deck", "desc": "Startet das Kartenspiel (1-5)",
+        "name": "Unlock Deck", "cost": 10, "icon": "deck", "desc": "Starts the card game (1-5).",
         "ox": 0, "oy": 0, "shape": "square", "unlocked": False, "repeatable": False, "edges": ["val_boost", "high_cards", "draw_cooldown", "rebirth"]
     },
     "val_boost": {
-        "name": "Kartenwert +10%", "base_cost": 20, "cost_scale": 1.4, "icon": "coin_arrow", "desc": "Erhöht den Wert aller gezogenen Karten permanent um +10%.",
+        "name": "Card Value +10%", "base_cost": 20, "cost_scale": 1.4, "icon": "coin_arrow", "desc": "Permanently increases the value of all drawn cards by +10%.",
         "ox": -110, "oy": 0, "shape": "circle", "unlocked": False, "repeatable": True, "level": 0, "max_level": 10, "edges": []
     },
     "high_cards": {
-        "name": "Große Zahlen (6-10)", "cost": 500, "icon": "gem", "desc": "Fügt die großen Kartenwerte 6 bis 10 zum Deck hinzu.",
+        "name": "High Numbers (6-10)", "cost": 500, "icon": "gem", "desc": "Adds the high card values 6 to 10 to the deck.",
         "ox": 0, "oy": -110, "shape": "circle", "unlocked": False, "repeatable": False, "edges": []
     },
     "draw_cooldown": {
-        "name": "Cooldown -0,1 s", "base_cost": 50, "cost_scale": 1.5, "icon": "cooldown",
-        "desc": "Verkürzt den Zieh-Cooldown um 0,1 Sekunden pro Stufe.",
+        "name": "Cooldown -0.1 s", "base_cost": 50, "cost_scale": 1.5, "icon": "cooldown",
+        "desc": "Reduces the draw cooldown by 0.1 seconds per level.",
         "ox": 0, "oy": 110, "shape": "circle", "unlocked": False, "repeatable": True, "level": 0, "max_level": 10, "edges": []
     },
     "rebirth": {
         # Hauptknoten (Quadrat), beliebig oft kaufbar: jeder Kauf gibt 1 Rebirthtoken und setzt den Skill-Tree zurück
         "name": "Rebirth", "base_cost": 1000, "cost_scale": 2.0, "icon": "rebirth",
-        "desc": "Gibt dir 1 Rebirthtoken und setzt den Skill-Tree zurück.",
+        "desc": "Gives you 1 rebirth token and resets the skill tree.",
         "ox": 110, "oy": 0, "shape": "square", "unlocked": False, "repeatable": True, "infinite": True,
         "level": 0, "max_level": 10 ** 9, "edges": []
     },
@@ -205,7 +210,7 @@ def _mci(cmd):
 
 MUSIC_BASE_SCALE = 0.65          # Hintergrundmusik von Grund aus etwas leiser bei gleicher Reglerposition
 SFX_BASE_BOOST = 1.45            # Soundeffekte von Grund aus etwas lauter bei gleicher Reglerposition
-UNLOCK_EXTRA_MULT = 2.0          # Unlock-Sound zusätzlich doppelt so laut wie Basis-SFX
+UNLOCK_EXTRA_MULT = 4.0          # Unlock-Sound zusätzlich viermal so laut wie Basis-SFX (max. 100 % im MCI)
 
 def effective_music_gain():
     return max(0.0, min(1.0, music_volume * MUSIC_BASE_SCALE))
@@ -956,8 +961,8 @@ def draw_rebirth_view():
     draw_skill_icon(c, "rebirth", bx, my, 1.4 * s, CREAM, "#7a45b0")
     c.create_text(bx + 1.5 * s, cy + 12 * s + 1.5 * s, text=str(rebirth_tokens), fill="#241038", font=font("Georgia", 40, True), tags="skills")
     c.create_text(bx, cy + 12 * s, text=str(rebirth_tokens), fill=CREAM, font=font("Georgia", 40, True), tags="skills")
-    c.create_text(bx, cy + 58 * s, text="Rebirthtoken", fill="#e6d6f7", font=font("Arial", 12, True), tags="skills")
-    c.create_text(bx, cy + 125 * s, text="Hier erscheinen später\ndie Rebirth-Upgrades", fill="#b58de6",
+    c.create_text(bx, cy + 58 * s, text="Rebirth Tokens", fill="#e6d6f7", font=font("Arial", 12, True), tags="skills")
+    c.create_text(bx, cy + 125 * s, text="Rebirth upgrades will\nappear here later", fill="#b58de6",
                   justify="center", font=font("Arial", 9), tags="skills")
     try:
         c.tag_lower("skills", "frame")
@@ -1206,7 +1211,7 @@ def draw_skill_tree():
             c.create_text(x, y + current_node_w + 11 * s, text=name_label, fill=txt_col, font=font("Arial", 8, True), tags="skills")
 
             if not maxed and (not unlocked or data.get("repeatable")):
-                cost_txt = f"{current_cost / 100:.2f} €".replace(".", ",") if current_cost >= 100 else f"{current_cost} ct"
+                cost_txt = f"{current_cost / 100:.2f} €" if current_cost >= 100 else f"{current_cost} ct"
                 if data.get("repeatable"):
                     if data.get("infinite"):
                         cost_txt = f"{data['level']}x · {cost_txt}"
@@ -1297,9 +1302,9 @@ def draw_skill_tree():
 
 def format_money_label(amount_ct):
     if admin_infinite_money or amount_ct >= INFINITE_MONEY // 2:
-        return "Geld: ∞ €"
-    euro = f"{amount_ct / 100:.2f}".replace(".", ",")
-    return f"Geld: {euro} €"
+        return ": ∞ €"
+    euro = f"{amount_ct / 100:.2f}"
+    return f": {euro} €"
 
 def draw_ui():
     if screen != "game":
@@ -1309,7 +1314,7 @@ def draw_ui():
     c.delete("ui")
 
     if is_skill_unlocked("unlock_deck") and deck_unlocked_but_not_drawn:
-        c.create_text(layout["cx"], 42 * s, text="Klicke zum Aufdecken!", fill=CREAM, font=font("Arial", 14, True), tags="ui")
+        c.create_text(layout["cx"], 42 * s, text="Click to reveal!", fill=CREAM, font=font("Arial", 14, True), tags="ui")
 
     label = format_money_label(money)
     fnt = font("Arial", 12, True)
@@ -1343,18 +1348,18 @@ def draw_ui():
 
     draw_history()
     draw_swap_button()
-    draw_pause_button(y1 - y0)
     if paused:
         draw_pause_banner()
+    draw_pause_button(y1 - y0)
 
     if not save_ok:
-        msg = "Achtung: Spielstand konnte nicht gespeichert werden (Ordner nicht beschreibbar)"
+        msg = "Warning: game could not be saved (folder not writable)"
         msg_col = "#ff9a8a"
         c.create_text(w / 2 + 1, h - 17 * s, text=msg, fill="#2e1a0c", font=font("Arial", 10, True), tags="ui")
         c.create_text(w / 2, h - 18 * s, text=msg, fill=msg_col, font=font("Arial", 10, True), tags="ui")
 
 def fmt_gain(n):
-    return f"+{n / 100:.2f} €".replace(".", ",") if n >= 100 else f"+{n} ct"
+    return f"+{n / 100:.2f} €" if n >= 100 else f"+{n} ct"
 
 def draw_history():
     """Schmale gelbe Matte in der Mitte: die letzten Züge, neuester oben."""
@@ -1364,12 +1369,12 @@ def draw_history():
     top = cy - MAT_H * s / 2
     brown = "#3a2210"
 
-    c.create_text(mx + 1, top + 31 * s + 1, text="LETZTE ZÜGE", fill="#f9e9a6", font=font("Arial", 10, True), tags="ui")
-    c.create_text(mx, top + 31 * s, text="LETZTE ZÜGE", fill=brown, font=font("Arial", 10, True), tags="ui")
+    c.create_text(mx + 1, top + 31 * s + 1, text="LAST DRAWS", fill="#f9e9a6", font=font("Arial", 10, True), tags="ui")
+    c.create_text(mx, top + 31 * s, text="LAST DRAWS", fill=brown, font=font("Arial", 10, True), tags="ui")
     c.create_line(x0 + 16 * s, top + 47 * s, x1 - 16 * s, top + 47 * s, fill="#b8892a", width=max(1, int(2 * s)), tags="ui")
 
     if not history:
-        c.create_text(mx, top + 82 * s, text="noch keine\nZüge", fill="#8a6a10", justify="center",
+        c.create_text(mx, top + 82 * s, text="no draws\nyet", fill="#8a6a10", justify="center",
                       font=font("Arial", 9), tags="ui")
         return
     for i, (card, gain) in enumerate(history):
@@ -1561,19 +1566,20 @@ def on_resize(event=None):
 
 def draw_pause_button(height):
     c, w, s = canvas, layout["w"], layout["s"]
+    tag = ("ui", "pause") if paused else "ui"    # beim Pausieren liegt der Knopf über der grauen Abdunklung
     mw = height * 1.6
     x1, y0 = w - 16 * s, 8 * s
     x0, y1 = x1 - mw, y0 + height
     ym = (y0 + y1) / 2
 
-    rounded(c, x0 + 4 * s, y0 + 5 * s, x1 + 4 * s, y1 + 5 * s, 11 * s, fill="#3a2210", outline="", tags="ui")
-    rounded(c, x0, y0, x1, y1, 11 * s, fill="#a3212b", outline="#5e0f15", width=max(2, int(3 * s)), tags="ui")
+    rounded(c, x0 + 4 * s, y0 + 5 * s, x1 + 4 * s, y1 + 5 * s, 11 * s, fill="#3a2210", outline="", tags=tag)
+    rounded(c, x0, y0, x1, y1, 11 * s, fill="#a3212b", outline="#5e0f15", width=max(2, int(3 * s)), tags=tag)
     rnd = random.Random(9)
     for _ in range(max(6, int(mw * height / 450))):
         fx = rnd.uniform(x0 + 6 * s, x1 - 6 * s)
         fy = rnd.uniform(y0 + 6 * s, y1 - 6 * s)
-        c.create_line(fx, fy, fx + 1, fy + 1, fill=rnd.choice(["#ad2630", "#8f1b24", "#9c1f29"]), tags="ui")
-    rounded(c, x0 + 4 * s, y0 + 4 * s, x1 - 4 * s, y1 - 4 * s, 8 * s, fill="", outline="#e0646c", dash=(4, 4), tags="ui")
+        c.create_line(fx, fy, fx + 1, fy + 1, fill=rnd.choice(["#ad2630", "#8f1b24", "#9c1f29"]), tags=tag)
+    rounded(c, x0 + 4 * s, y0 + 4 * s, x1 - 4 * s, y1 - 4 * s, 8 * s, fill="", outline="#e0646c", dash=(4, 4), tags=tag)
 
     bx, r = (x0 + x1) / 2, height * 0.3
     pause_btn["x"], pause_btn["y"], pause_btn["r"] = bx, ym, r * 1.15
@@ -1582,227 +1588,267 @@ def draw_pause_button(height):
     u = r * 0.75
 
     if paused:
-        c.create_polygon(bx - u * 0.5, ym - u, bx - u * 0.5, ym + u, bx + u * 0.8, ym, fill=sym_col, outline="", tags="ui")
+        c.create_polygon(bx - u * 0.5, ym - u, bx - u * 0.5, ym + u, bx + u * 0.8, ym, fill=sym_col, outline="", tags=tag)
     else:
         for sgn in (-1, 1):
-            c.create_rectangle(bx + sgn * u * 0.5 - u * 0.25, ym - u, bx + sgn * u * 0.5 + u * 0.25, ym + u, fill=sym_col, outline="", tags="ui")
+            c.create_rectangle(bx + sgn * u * 0.5 - u * 0.25, ym - u, bx + sgn * u * 0.5 + u * 0.25, ym + u, fill=sym_col, outline="", tags=tag)
+
+# ---------------------------------------------------------------- Settings & Code als rote Matte (keine eigenen Fenster)
+def redraw_pause_content():
+    """Zeichnet nur den Inhalt der Pausen-Matte neu (z. B. beim Ziehen eines Reglers)."""
+    if screen == "game" and paused:
+        draw_pause_content()
+        canvas.tag_raise("pause")
 
 def close_code_dialog():
-    global code_dialog
-    if code_dialog is None:
-        return
-    win = code_dialog.get("win")
-    code_dialog = None
-    if win is not None:
+    global pause_panel, code_entry, code_status
+    entry = code_entry
+    code_entry = None
+    code_status = None
+    canvas.delete("codeentry")
+    if entry is not None:
         try:
-            win.destroy()
+            entry.destroy()
         except tk.TclError:
             pass
-    root.focus_set()
+    if pause_panel == "code":
+        pause_panel = None
+        root.focus_set()
+        redraw_pause_content()
 
 def close_settings_dialog():
-    global settings_dialog
-    if settings_dialog is None:
+    global pause_panel, dragging_slider
+    dragging_slider = None
+    if pause_panel == "settings":
+        pause_panel = None
+        save_game()
+        redraw_pause_content()
+
+def open_settings_dialog():
+    """Im Spiel: Pausen-Matte zeigt die Settings. Im Hauptmenü: eigene Settings-Seite auf der roten Matte."""
+    global pause_panel
+    if screen != "game":
+        set_screen("settings")
         return
-    win = settings_dialog.get("win")
-    settings_dialog = None
+    close_code_dialog()
+    pause_panel = "settings"
+    redraw_pause_content()
+
+ADMIN_CODE = "ADMIN_01102011"    # öffnet das Admin-Fenster (Geld bearbeiten)
+MAX_EDIT_MONEY_CT = INFINITE_MONEY // 10   # Obergrenze im Admin-Fenster (darüber würde "∞" angezeigt)
+
+def submit_code():
+    global code_status
+    if code_entry is None:
+        return
+    code = code_entry.get().strip().upper()
+    if code == ADMIN_CODE:
+        close_code_dialog()                    # zurück zum Pausenmenü ...
+        open_admin_window()                    # ... und das Admin-Fenster öffnen
+        return
+    code_status = ("Please enter a code.", False) if not code else (f"Unknown code: {code}", False)
+    code_entry.select_range(0, "end")
+    code_entry.focus_set()
+    redraw_pause_content()
+
+# ---------------------------------------------------------------- Admin-Fenster (Geld bearbeiten)
+def close_admin_window():
+    global admin_window
+    win = admin_window
+    admin_window = None
     if win is not None:
         try:
             win.destroy()
         except tk.TclError:
             pass
-    root.focus_set()
+        root.focus_set()
 
-def open_settings_dialog():
-    global settings_dialog
-    if settings_dialog is not None:
+def open_admin_window():
+    """Eigenes Fenster, in dem man sein Geld (in €) direkt setzen kann."""
+    global admin_window
+    if admin_window is not None:
         try:
-            settings_dialog["win"].lift()
+            admin_window.lift()
             return
         except tk.TclError:
-            settings_dialog = None
+            admin_window = None
 
+    bg = "#4a2a12"
     win = tk.Toplevel(root)
-    win.title("Settings")
-    win.configure(bg="#4a2a12")
+    win.title("Admin")
+    win.configure(bg=bg)
     win.resizable(False, False)
     win.transient(root)
     win.grab_set()
 
-    dw, dh = 340, 225
+    dw, dh = 320, 185
     rx, ry = root.winfo_rootx(), root.winfo_rooty()
     rw, rh = root.winfo_width(), root.winfo_height()
     win.geometry(f"{dw}x{dh}+{rx + (rw - dw) // 2}+{ry + (rh - dh) // 2}")
 
-    tk.Label(win, text="Settings", bg="#4a2a12", fg=CREAM,
-             font=("Georgia", 16, "bold")).pack(pady=(12, 8))
+    tk.Label(win, text="Edit Money", bg=bg, fg=CREAM, font=("Georgia", 15, "bold")).pack(pady=(14, 4))
+    tk.Label(win, text="Amount in € (e.g. 12.50)", bg=bg, fg="#f2c75a", font=("Arial", 9, "bold")).pack()
 
-    music_pct_var = tk.StringVar(value=f"{int(round(music_volume * 100))} %")
-    sfx_pct_var = tk.StringVar(value=f"{int(round(sfx_volume * 100))} %")
-
-    def on_music_slide(val_str):
-        set_music_volume(float(val_str) / 100.0)
-        music_pct_var.set(f"{int(round(music_volume * 100))} %")
-
-    def on_sfx_slide(val_str):
-        set_sfx_volume(float(val_str) / 100.0)
-        sfx_pct_var.set(f"{int(round(sfx_volume * 100))} %")
-
-    # Hintergrundmusik (m1.mp3 .. m5.mp3)
-    m_row = tk.Frame(win, bg="#4a2a12")
-    m_row.pack(fill="x", padx=22, pady=(2, 0))
-    tk.Label(m_row, text="Hintergrundmusik", bg="#4a2a12", fg=CREAM,
-             font=("Arial", 10, "bold")).pack(side="left")
-    tk.Label(m_row, textvariable=music_pct_var, bg="#4a2a12", fg="#f2c75a",
-             font=("Arial", 10, "bold")).pack(side="right")
-
-    music_scale = tk.Scale(win, from_=0, to=100, orient="horizontal", showvalue=False,
-                           command=on_music_slide, bg="#4a2a12", fg=CREAM,
-                           troughcolor="#2e1a0c", activebackground="#f2c75a",
-                           highlightthickness=0, bd=0)
-    music_scale.set(int(round(music_volume * 100)))
-    music_scale.pack(fill="x", padx=22, pady=(2, 10))
-
-    # Soundeffekte
-    s_row = tk.Frame(win, bg="#4a2a12")
-    s_row.pack(fill="x", padx=22)
-    tk.Label(s_row, text="Soundeffekte", bg="#4a2a12", fg=CREAM,
-             font=("Arial", 10, "bold")).pack(side="left")
-    tk.Label(s_row, textvariable=sfx_pct_var, bg="#4a2a12", fg="#f2c75a",
-             font=("Arial", 10, "bold")).pack(side="right")
-
-    sfx_scale = tk.Scale(win, from_=0, to=100, orient="horizontal", showvalue=False,
-                         command=on_sfx_slide, bg="#4a2a12", fg=CREAM,
-                         troughcolor="#2e1a0c", activebackground="#f2c75a",
-                         highlightthickness=0, bd=0)
-    sfx_scale.set(int(round(sfx_volume * 100)))
-    sfx_scale.pack(fill="x", padx=22, pady=(2, 14))
-
-    def done_settings():
-        if screen == "game":
-            save_game()
-        else:
-            write_file()                # im Hauptmenü nur die Einstellungen speichern, keinen Spielstand
-        close_settings_dialog()
-
-    tk.Button(win, text="Fertig", command=done_settings, bg="#6b3e1d", fg=CREAM,
-              activebackground="#8a5a2b", activeforeground=CREAM, relief="flat",
-              font=("Arial", 10, "bold"), padx=18, pady=4).pack(pady=(0, 10))
-
-    win.bind("<Escape>", lambda e: done_settings())
-    win.protocol("WM_DELETE_WINDOW", done_settings)
-    settings_dialog = {"win": win}
-
-def apply_code(raw):
-    """Verarbeitet eingegebene Codes."""
-    global money, admin_infinite_money
-    code = raw.strip().upper()
-    if not code:
-        return False, "Bitte einen Code eingeben."
-    if code == "ADMIN_01102011":
-        admin_infinite_money = True
-        money = INFINITE_MONEY
-        return True, "Unendliches Geld aktiviert (bleibt nach Rebirth)!"
-    return False, f"Unbekannter Code: {code}"
-
-def open_code_dialog():
-    global code_dialog
-    if code_dialog is not None:
-        try:
-            code_dialog["win"].lift()
-            code_dialog["entry"].focus_set()
-            return
-        except tk.TclError:
-            code_dialog = None
-
-    win = tk.Toplevel(root)
-    win.title("Code eingeben")
-    win.configure(bg="#4a2a12")
-    win.resizable(False, False)
-    win.transient(root)
-    win.grab_set()
-
-    dw, dh = 310, 155
-    rx, ry = root.winfo_rootx(), root.winfo_rooty()
-    rw, rh = root.winfo_width(), root.winfo_height()
-    win.geometry(f"{dw}x{dh}+{rx + (rw - dw) // 2}+{ry + (rh - dh) // 2}")
-
-    tk.Label(win, text="Code eingeben", bg="#4a2a12", fg=CREAM,
-             font=("Georgia", 15, "bold")).pack(pady=(14, 6))
-
-    entry = tk.Entry(win, width=22, justify="center", bg="#2e1a0c", fg=CREAM,
+    entry = tk.Entry(win, width=20, justify="center", bg="#2e1a0c", fg=CREAM,
                      insertbackground=CREAM, relief="flat", font=("Arial", 12, "bold"),
                      highlightthickness=2, highlightbackground="#c9a064", highlightcolor="#f2c75a")
-    entry.pack(pady=4, ipady=3)
+    entry.pack(pady=6, ipady=3)
+    entry.insert(0, f"{(0 if admin_infinite_money else money) / 100:.2f}")
+    entry.select_range(0, "end")
     entry.focus_set()
 
-    status_var = tk.StringVar(value="")
-    status_lbl = tk.Label(win, textvariable=status_var, bg="#4a2a12", fg="#f2c75a",
-                          font=("Arial", 9, "bold"))
-    status_lbl.pack(pady=(2, 4))
+    status_lbl = tk.Label(win, text="", bg=bg, fg="#f2c75a", font=("Arial", 9, "bold"))
+    status_lbl.pack(pady=(0, 4))
 
-    def submit(event=None):
-        ok, msg = apply_code(entry.get())
-        status_lbl.config(fg="#68d391" if ok else "#ff9a8a")
-        status_var.set(msg)
-        if ok:
-            redraw_all()
-            save_game()
-            win.after(600, close_code_dialog)
-        else:
+    def set_money(event=None):
+        global money, admin_infinite_money
+        raw = entry.get().replace("€", "").replace(" ", "").replace(",", ".")
+        try:
+            value_ct = int(round(float(raw) * 100))
+            if not (0 <= value_ct <= MAX_EDIT_MONEY_CT):
+                raise ValueError
+        except (ValueError, OverflowError):
+            status_lbl.config(text="Please enter a valid amount.", fg="#ff9a8a")
             entry.select_range(0, "end")
             entry.focus_set()
+            return
+        money = value_ct
+        admin_infinite_money = False              # alter "unendlich Geld"-Modus wird damit beendet
+        status_lbl.config(text=f"Money set to {money / 100:.2f} €", fg="#68d391")
+        redraw_all()
+        save_game()
 
-    btn_row = tk.Frame(win, bg="#4a2a12")
+    btn_row = tk.Frame(win, bg=bg)
     btn_row.pack(pady=(2, 10))
-    tk.Button(btn_row, text="Bestätigen", command=submit, bg="#6b3e1d", fg=CREAM,
+    tk.Button(btn_row, text="Set", command=set_money, bg="#6b3e1d", fg=CREAM,
               activebackground="#8a5a2b", activeforeground=CREAM, relief="flat",
-              font=("Arial", 10, "bold"), padx=12, pady=3).pack(side="left", padx=6)
-    tk.Button(btn_row, text="Abbrechen", command=close_code_dialog, bg="#4a2a12", fg="#c9a064",
+              font=("Arial", 10, "bold"), padx=16, pady=3).pack(side="left", padx=6)
+    tk.Button(btn_row, text="Close", command=close_admin_window, bg=bg, fg="#c9a064",
               activebackground="#6b3e1d", activeforeground=CREAM, relief="flat",
-              font=("Arial", 10, "bold"), padx=12, pady=3).pack(side="left", padx=6)
+              font=("Arial", 10, "bold"), padx=16, pady=3).pack(side="left", padx=6)
 
-    entry.bind("<Return>", submit)
-    win.bind("<Escape>", lambda e: close_code_dialog())
-    win.protocol("WM_DELETE_WINDOW", close_code_dialog)
-    code_dialog = {"win": win, "entry": entry}
+    entry.bind("<Return>", set_money)
+    win.bind("<Escape>", lambda e: (close_admin_window(), "break")[1])
+    win.protocol("WM_DELETE_WINDOW", close_admin_window)
+    admin_window = win
+
+def draw_volume_slider(c, key, label, value, cx, y, width, tags, registry):
+    """Lautstärkeregler direkt auf dem Canvas (Klicken oder Ziehen auf der Schiene)."""
+    s = layout["s"]
+    tx0, tx1 = cx - width / 2, cx + width / 2
+    c.create_text(tx0, y - 17 * s, anchor="w", text=label, fill=CREAM, font=font("Arial", 10, True), tags=tags)
+    c.create_text(tx1, y - 17 * s, anchor="e", text=f"{int(round(value * 100))} %", fill="#f2c75a",
+                  font=font("Arial", 10, True), tags=tags)
+    th = 5 * s
+    rounded(c, tx0, y - th, tx1, y + th, th, fill="#4a0c12", outline="#2e1a0c", width=max(1, int(2 * s)), tags=tags)
+    kx = tx0 + (tx1 - tx0) * value
+    if kx - tx0 > 1:
+        rounded(c, tx0, y - th, kx, y + th, th, fill="#f2c75a", outline="", tags=tags)
+    kr = 9 * s
+    c.create_oval(kx - kr + 1.5 * s, y - kr + 2 * s, kx + kr + 1.5 * s, y + kr + 2 * s, fill="#4a0c12", outline="", tags=tags)
+    c.create_oval(kx - kr, y - kr, kx + kr, y + kr, fill=CREAM, outline="#2e1a0c", width=max(1, int(2 * s)), tags=tags)
+    slider_tracks[key] = (tx0, tx1)
+    registry[key] = (tx0 - 12 * s, y - 15 * s, tx1 + 12 * s, y + 15 * s)
+
+def set_slider_from_x(key, x):
+    tx0, tx1 = slider_tracks.get(key, (0, 1))
+    v = max(0.0, min(1.0, (x - tx0) / max(1.0, tx1 - tx0)))
+    if key == "slider:music":
+        set_music_volume(v)
+    else:
+        set_sfx_volume(v)
+    if screen == "game":
+        redraw_pause_content()
+    else:
+        draw_menu_buttons()
+
+def start_slider_drag(key, x):
+    global dragging_slider
+    dragging_slider = key
+    set_slider_from_x(key, x)
+
+def on_left_drag(event):
+    if dragging_slider:
+        set_slider_from_x(dragging_slider, event.x)
+
+def on_left_release(event):
+    global dragging_slider
+    if dragging_slider:
+        dragging_slider = None
+        write_file()                                   # Lautstärke direkt speichern
+
+PAUSE_DIM_RGBA = (25, 25, 25, 120)    # graue Abdunklung des Spiels während der Pause (Alpha 0-255)
+_pause_dim_cache = {"key": None, "photo": None}
+
+def draw_pause_dim(c, w, h, tags):
+    """Legt eine halbtransparente graue Fläche über das ganze Spiel."""
+    if PIL_OK:
+        key = (int(w), int(h))
+        if _pause_dim_cache["key"] != key:              # Bild nur bei neuer Fenstergröße neu erzeugen
+            img = Image.new("RGBA", (max(1, key[0]), max(1, key[1])), PAUSE_DIM_RGBA)
+            _pause_dim_cache["photo"] = ImageTk.PhotoImage(img)
+            _pause_dim_cache["key"] = key
+        c.create_image(0, 0, anchor="nw", image=_pause_dim_cache["photo"], tags=tags)
+    elif STIPPLE_OK:
+        c.create_rectangle(0, 0, w, h, fill="#191919", outline="", stipple="gray50", tags=tags)
 
 def draw_pause_banner():
-    global pause_menu_buttons
     c, w, h, s = canvas, layout["w"], layout["h"], layout["s"]
     mx, my = w / 2, h / 2
     bw, bh = 340 * s, 224 * s
-    x0, y0, x1, y1 = mx - bw / 2, my - bh / 2, mx + bw / 2, my + bh / 2
+    draw_pause_dim(c, w, h, ("ui", "pause"))
+    # Rote Filzmatte wie auf dem Startbildschirm (feste Zufallszahl, damit die Sprenkel beim Neuzeichnen nicht flackern)
+    draw_mat(random.Random(11), mx, my, "#a3212b", "#5e0f15", ["#ad2630", "#8f1b24", "#9c1f29"], "#e0646c",
+             ("ui", "pause"), size=(bw / s, bh / s))
+    draw_pause_content()
 
-    rounded(c, x0 + 5 * s, y0 + 6 * s, x1 + 5 * s, y1 + 6 * s, 16 * s, fill="#2e1a0c", outline="", tags=("ui", "pause"))
-    rounded(c, x0, y0, x1, y1, 16 * s, fill="#6b3e1d", outline="#2e1a0c", width=max(2, int(3 * s)), tags=("ui", "pause"))
-    rounded(c, x0 + 6 * s, y0 + 6 * s, x1 - 6 * s, y1 - 6 * s, 11 * s, fill="", outline="#c9a064", dash=(5, 5), tags=("ui", "pause"))
-
-    c.create_text(mx + 2 * s, y0 + 22 * s + 2 * s, text="Pausiert", fill="#2e1a0c", font=("Georgia", max(10, int(24 * s)), "bold"), tags=("ui", "pause"))
-    c.create_text(mx, y0 + 22 * s, text="Pausiert", fill=CREAM, font=("Georgia", max(10, int(24 * s)), "bold"), tags=("ui", "pause"))
-
+def draw_pause_content():
+    """Inhalt der Pausen-Matte: Pausenmenü, Settings oder Code-Eingabe."""
+    global pause_menu_buttons
+    c, w, h, s = canvas, layout["w"], layout["h"], layout["s"]
+    c.delete("pcontent")
+    tags = ("ui", "pause", "pcontent")
+    mx, my = w / 2, h / 2
+    bh = 224 * s
+    y0 = my - bh / 2
     pause_menu_buttons = {}
-    btn_w, btn_h = 260 * s, 28 * s
 
-    bx1, by1 = mx - btn_w / 2, y0 + 48 * s
-    rounded(c, bx1, by1, bx1 + btn_w, by1 + btn_h, 8 * s, fill="#4a2a12", outline="#c9a064", width=2, tags=("ui", "pause"))
-    c.create_text(mx, by1 + btn_h / 2, text="Weiter spielen", fill=CREAM, font=font("Arial", 11, True), tags=("ui", "pause"))
-    pause_menu_buttons["resume"] = (bx1, by1, bx1 + btn_w, by1 + btn_h)
+    title = {"settings": "Settings", "code": "Enter Code"}.get(pause_panel, "Paused")
+    tfont = ("Georgia", max(10, int(24 * s)), "bold")
+    c.create_text(mx + 2 * s, y0 + 26 * s + 2 * s, text=title, fill="#4a0c12", font=tfont, tags=tags)
+    c.create_text(mx, y0 + 26 * s, text=title, fill=CREAM, font=tfont, tags=tags)
 
-    bxc, byc = mx - btn_w / 2, y0 + 83 * s
-    rounded(c, bxc, byc, bxc + btn_w, byc + btn_h, 8 * s, fill="#4a2a12", outline="#c9a064", width=2, tags=("ui", "pause"))
-    c.create_text(mx, byc + btn_h / 2, text="Code", fill=CREAM, font=font("Arial", 11, True), tags=("ui", "pause"))
-    pause_menu_buttons["code"] = (bxc, byc, bxc + btn_w, byc + btn_h)
+    def button(key, x0, y, bw_, label):
+        bh_ = 28 * s
+        rounded(c, x0, y, x0 + bw_, y + bh_, 8 * s, fill="#4a2a12", outline="#c9a064", width=2, tags=tags)
+        c.create_text(x0 + bw_ / 2, y + bh_ / 2, text=label, fill=CREAM, font=font("Arial", 11, True), tags=tags)
+        pause_menu_buttons[key] = (x0, y, x0 + bw_, y + bh_)
 
-    bxs, bys = mx - btn_w / 2, y0 + 118 * s
-    rounded(c, bxs, bys, bxs + btn_w, bys + btn_h, 8 * s, fill="#4a2a12", outline="#c9a064", width=2, tags=("ui", "pause"))
-    c.create_text(mx, bys + btn_h / 2, text="Settings", fill=CREAM, font=font("Arial", 11, True), tags=("ui", "pause"))
-    pause_menu_buttons["settings"] = (bxs, bys, bxs + btn_w, bys + btn_h)
-
-    bx2, by2 = mx - btn_w / 2, y0 + 153 * s
-    rounded(c, bx2, by2, bx2 + btn_w, by2 + btn_h, 8 * s, fill="#4a2a12", outline="#c9a064", width=2, tags=("ui", "pause"))
-    c.create_text(mx, by2 + btn_h / 2, text="Zum Hauptmenü", fill=CREAM, font=font("Arial", 11, True), tags=("ui", "pause"))
-    pause_menu_buttons["home"] = (bx2, by2, bx2 + btn_w, by2 + btn_h)
+    btn_w = 260 * s
+    if pause_panel == "settings":
+        draw_volume_slider(c, "slider:music", "Music", music_volume, mx, y0 + 86 * s, btn_w, tags, pause_menu_buttons)
+        draw_volume_slider(c, "slider:sfx", "Sound Effects", sfx_volume, mx, y0 + 140 * s, btn_w, tags, pause_menu_buttons)
+        button("back", mx - 90 * s, y0 + 176 * s, 180 * s, "Back")
+    elif pause_panel == "code":
+        ey = y0 + 82 * s
+        if code_entry is not None:
+            code_entry.config(font=font("Arial", 12, True))
+            if c.find_withtag("codeentry"):
+                c.coords("codeentry", mx, ey)
+            else:
+                c.create_window(mx, ey, window=code_entry, tags="codeentry")
+        if code_status:
+            msg, ok = code_status
+            c.create_text(mx, y0 + 122 * s, text=msg, fill="#68d391" if ok else "#ffd0c8",
+                          font=font("Arial", 9, True), width=300 * s, tags=tags)
+        half = 125 * s
+        button("submit", mx - half - 5 * s, y0 + 150 * s, half, "Confirm")
+        button("back", mx + 5 * s, y0 + 150 * s, half, "Back")
+    else:
+        button("resume", mx - btn_w / 2, y0 + 48 * s, btn_w, "Resume")
+        button("code", mx - btn_w / 2, y0 + 83 * s, btn_w, "Code")
+        button("settings", mx - btn_w / 2, y0 + 118 * s, btn_w, "Settings")
+        button("home", mx - btn_w / 2, y0 + 153 * s, btn_w, "Main Menu")
 
 def pause_hit(x, y):
     return (x - pause_btn["x"]) ** 2 + (y - pause_btn["y"]) ** 2 <= pause_btn["r"] ** 2
@@ -1815,6 +1861,7 @@ def toggle_pause(event=None):
     if not paused:
         close_code_dialog()
         close_settings_dialog()
+        close_admin_window()
     draw_ui()
     canvas.tag_raise("pause")
 
@@ -2046,13 +2093,13 @@ def slot_info(i):
         return None
     try:
         is_inf = bool(data.get("admin_infinite_money", False)) or int(data["money"]) >= INFINITE_MONEY // 2
-        geld_txt = "∞ €" if is_inf else f"{int(data['money']) / 100:.2f}".replace(".", ",") + " €"
+        geld_txt = "∞ €" if is_inf else f"{int(data['money']) / 100:.2f} €"
         # nur Fähigkeiten zählen, die es im Spiel noch gibt
         n = sum(1 for sid, d in data.get("skills", {}).items()
                 if sid in SKILLS and (d.get("unlocked") or d.get("level", 0) > 0))
-        return f"{geld_txt}  ·  {n} Fähigkeiten"
+        return f"{geld_txt}  ·  {n} skills"
     except (KeyError, ValueError, TypeError, AttributeError):
-        return "beschädigter Spielstand"
+        return "corrupted save"
 
 def open_slot(i):
     global current_slot, paused
@@ -2076,6 +2123,7 @@ def autosave():
 def quit_app(event=None):
     close_code_dialog()
     close_settings_dialog()
+    close_admin_window()
     if screen == "game":
         save_game()
     else:
@@ -2144,6 +2192,7 @@ def set_screen(name):
     global screen, home_hover, confirm_delete, cursor_state
     close_code_dialog()
     close_settings_dialog()
+    close_admin_window()
     cursor_state = ""
     finish_rename(True)
     screen = name
@@ -2170,14 +2219,16 @@ def draw_menu():
             draw_suit(c, sym, mx + (i - 1.5) * 52 * s, top + 150 * s, 36 * s, col, 0, "home")
     elif screen == "credits":
         title, ty, size = "Credits", 55, 28
+    elif screen == "settings":
+        title, ty, size = "Settings", 55, 28
     else:
-        title, ty, size = "Spielstand wählen", 55, 28
+        title, ty, size = "Select Save", 55, 28
     title_font = ("Georgia", max(10, int(size * s)), "bold")
     c.create_text(mx + 2.5 * s, top + ty * s + 3 * s, text=title, fill="#4a0c12", font=title_font, tags="home")
     c.create_text(mx, top + ty * s, text=title, fill=CREAM, font=title_font, tags="home")
 
     if screen == "credits":
-        for i, (role, name) in enumerate((("MUSIK", "ZephirMusik"), ("SPIEL", "TopasYT"))):
+        for i, (role, name) in enumerate((("MUSIC", "ZephirMusik"), ("GAME", "TopasYT"))):
             yy = top + (150 + i * 90) * s
             c.create_text(mx, yy, text=role, fill="#f2c75a", font=font("Arial", 12, True), tags="home")
             c.create_text(mx + 1.5 * s, yy + 36 * s + 1.5 * s, text=name, fill="#4a0c12",
@@ -2186,7 +2237,7 @@ def draw_menu():
                           font=("Georgia", max(10, int(26 * s)), "bold"), tags="home")
 
     if not SAVE_FILE or not save_ok:
-        hint = "Achtung: Spielstand kann nicht gespeichert werden (Ordner nicht beschreibbar)"
+        hint = "Warning: game cannot be saved (folder not writable)"
         hint_col = "#ff9a8a"
         c.create_text(mx + 1, h - 17 * s, text=hint, fill="#2e1a0c", font=font("Arial", 10, True), tags="home")
         c.create_text(mx, h - 18 * s, text=hint, fill=hint_col, font=font("Arial", 10, True), tags="home")
@@ -2224,7 +2275,7 @@ def slot_button(i, y):
     if renaming != i:
         c.create_text(x0 + 20 * s + 1.2 * s, y - 10 * s + 1.2 * s, anchor="w", text=slot_name(i), fill="#2e1a0c", font=font("Arial", 15, True), tags="hbtn")
         c.create_text(x0 + 20 * s, y - 10 * s, anchor="w", text=slot_name(i), fill="#f2c75a" if hot else CREAM, font=font("Arial", 15, True), tags="hbtn")
-    c.create_text(x0 + 20 * s, y + 12 * s, anchor="w", text=info if info else "Leer  –  neues Spiel starten", fill="#f2c75a" if info else "#c9a064", font=font("Arial", 10, True), tags="hbtn")
+    c.create_text(x0 + 20 * s, y + 12 * s, anchor="w", text=info if info else "Empty  –  start new game", fill="#f2c75a" if info else "#c9a064", font=font("Arial", 10, True), tags="hbtn")
 
     if info:
         confirm = confirm_delete == i
@@ -2235,7 +2286,7 @@ def slot_button(i, y):
         home_buttons[dkey] = (dx0, dy0, dx1, dy1)
         dhot = home_hover == dkey
         rounded(c, dx0, dy0, dx1, dy1, 8 * s, fill="#c0303a" if confirm else ("#6e1f26" if dhot else "#4a2a12"), outline="#2e1a0c", width=max(2, int(2 * s)), tags="hbtn")
-        c.create_text((dx0 + dx1) / 2, (dy0 + dy1) / 2, text="Sicher?" if confirm else "✕", fill=CREAM, font=font("Arial", 10 if confirm else 13, True), tags="hbtn")
+        c.create_text((dx0 + dx1) / 2, (dy0 + dy1) / 2, text="Sure?" if confirm else "✕", fill=CREAM, font=font("Arial", 10 if confirm else 13, True), tags="hbtn")
 
 def draw_menu_buttons():
     c = canvas
@@ -2246,16 +2297,21 @@ def draw_menu_buttons():
     if screen == "home":
         # 2x2-Raster: Spielen | Settings / Credits | Beenden
         bw, bh, col = 220, 52, 120
-        menu_button("play", top + 275 * s, bw, bh, "Spielen", dx=-col)
+        menu_button("play", top + 275 * s, bw, bh, "Play", dx=-col)
         menu_button("settings", top + 275 * s, bw, bh, "Settings", dx=col)
         menu_button("credits", top + 350 * s, bw, bh, "Credits", dx=-col)
-        menu_button("quit", top + 350 * s, bw, bh, "Beenden", dx=col)
+        menu_button("quit", top + 350 * s, bw, bh, "Quit", dx=col)
     elif screen == "credits":
-        menu_button("back", top + 392 * s, 180, 38, "Zurück", size=13)
+        menu_button("back", top + 392 * s, 180, 38, "Back", size=13)
+    elif screen == "settings":
+        mx = w / 2
+        draw_volume_slider(c, "slider:music", "Music", music_volume, mx, top + 170 * s, 380 * s, "hbtn", home_buttons)
+        draw_volume_slider(c, "slider:sfx", "Sound Effects", sfx_volume, mx, top + 260 * s, 380 * s, "hbtn", home_buttons)
+        menu_button("back", top + 392 * s, 180, 38, "Back", size=13)
     else:
         for i in range(NUM_SLOTS):
             slot_button(i, top + (125 + 66 * i) * s)
-        menu_button("back", top + 392 * s, 180, 38, "Zurück", size=13)
+        menu_button("back", top + 392 * s, 180, 38, "Back", size=13)
 
 def home_button_at(x, y):
     for key in reversed(list(home_buttons)):
@@ -2282,7 +2338,7 @@ def home_click(event):
         if hit == "play":
             set_screen("slots")
         elif hit == "settings":
-            open_settings_dialog()
+            set_screen("settings")
         elif hit == "credits":
             set_screen("credits")
         elif hit == "quit":
@@ -2290,6 +2346,13 @@ def home_click(event):
         return
     if screen == "credits":
         if hit == "back":
+            set_screen("home")
+        return
+    if screen == "settings":
+        if hit and hit.startswith("slider:"):
+            start_slider_drag(hit, event.x)
+        elif hit == "back":
+            write_file()
             set_screen("home")
         return
 
@@ -2317,6 +2380,7 @@ def go_home(event=None):
         return
     close_code_dialog()
     close_settings_dialog()
+    close_admin_window()
     if screen == "game":
         save_game()
     set_screen("home")
@@ -2531,9 +2595,11 @@ def handle_click(event):
         return
 
     if paused:
-        for btn_name, (x0, y0, x1, y1) in pause_menu_buttons.items():
+        for btn_name, (x0, y0, x1, y1) in list(pause_menu_buttons.items()):
             if x0 <= event.x <= x1 and y0 <= event.y <= y1:
-                if btn_name == "resume":
+                if btn_name.startswith("slider:"):
+                    start_slider_drag(btn_name, event.x)
+                elif btn_name == "resume":
                     toggle_pause()
                 elif btn_name == "code":
                     open_code_dialog()
@@ -2541,6 +2607,14 @@ def handle_click(event):
                     open_settings_dialog()
                 elif btn_name == "home":
                     go_home()
+                elif btn_name == "submit":
+                    submit_code()
+                elif btn_name == "back":
+                    if pause_panel == "code":
+                        close_code_dialog()
+                    else:
+                        close_settings_dialog()
+                break
         return
 
     if swap_hit(event.x, event.y):
@@ -2627,7 +2701,7 @@ def draw_cooldown_bar():
     if fx - (x0 + inner) > 1:
         rounded(c, x0 + inner, y0 + inner, max(fx, x0 + inner + bh - 2 * inner), y1 - inner,
                 (bh - 2 * inner) / 2, fill="#f2c75a", outline="", tags="cdbar")
-    label = f"Nächste Karte in {draw_cd_left / 1000:.1f} s".replace(".", ",")
+    label = f"Next card in {draw_cd_left / 1000:.1f} s"
     c.create_text((x0 + x1) / 2 + 1, y1 + 11 * s + 1, text=label, fill="#0b2e16", font=font("Arial", 9, True), tags="cdbar")
     c.create_text((x0 + x1) / 2, y1 + 11 * s, text=label, fill=CREAM, font=font("Arial", 9, True), tags="cdbar")
 
@@ -2655,15 +2729,29 @@ def toggle_fullscreen(event=None):
 def end_fullscreen(event=None):
     root.attributes("-fullscreen", False)
 
+def on_escape(event=None):
+    """Esc im Spiel: Pause öffnen/schließen (aus Settings/Code zurück zum Pausenmenü). Sonst: Vollbild beenden."""
+    if screen != "game":
+        end_fullscreen()
+        return
+    if paused and pause_panel == "code":
+        close_code_dialog()
+    elif paused and pause_panel == "settings":
+        close_settings_dialog()
+    else:
+        toggle_pause()
+
 canvas.bind("<Configure>", on_resize)
 canvas.bind("<Button-1>", handle_click)
 canvas.bind("<Button-3>", on_right_press)
 canvas.bind("<B3-Motion>", on_right_drag)
 canvas.bind("<ButtonRelease-3>", on_right_release)
 canvas.bind("<Motion>", on_mouse_move)
+canvas.bind("<B1-Motion>", on_left_drag)
+canvas.bind("<ButtonRelease-1>", on_left_release)
 
 root.bind("<F11>", toggle_fullscreen)
-root.bind("<Escape>", end_fullscreen)
+root.bind("<Escape>", on_escape)
 
 root.report_callback_exception = log_error
 load_file()
