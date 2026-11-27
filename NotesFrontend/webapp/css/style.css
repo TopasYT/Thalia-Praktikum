@@ -21,6 +21,15 @@
   object-fit: contain;
 }
 
+/* Vorschau: Iframe füllt den Dialog. Feste Höhe = contentHeight des Dialogs (70vh),
+   denn "height: 100%" greift im Scroll-Container des Dialogs nicht zuverlässig. */
+.thaliaNotesPreviewFrame {
+  display: block;
+  width: 100%;
+  height: 70vh;
+  border: 0;
+}
+
 /* Vorschau: Audio-Player über die ganze Breite */
 .thaliaNotesPreviewAudio {
   display: block;

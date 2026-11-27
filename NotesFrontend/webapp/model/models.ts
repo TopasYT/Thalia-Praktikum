@@ -11,7 +11,6 @@ const A_TEXT_EXTENSIONS = [
   "txt",
   "abap",
   "java",
-  "js",
   "ts",
   "json",
   "xml",
@@ -21,9 +20,13 @@ const A_TEXT_EXTENSIONS = [
   "sql",
   "csv",
   "log",
-  "html",
-  "css",
 ];
+
+/**
+ * Dateiendungen, die in der Vorschau in einem Iframe angezeigt werden.
+ * HTML rendert der Browser als Seite (ohne Skripte), JS und CSS zeigt er als Quelltext.
+ */
+const A_FRAME_EXTENSIONS = ["html", "htm", "js", "css"];
 
 /**
  * Dateiendungen von Bildern, die in der Vorschau angezeigt werden.
@@ -40,6 +43,9 @@ const A_AUDIO_EXTENSIONS = ["mp3", "wav", "ogg", "m4a", "aac", "flac"];
  * @param sExtension Endung in Kleinbuchstaben ohne Punkt, z. B. "png"
  */
 function getPreviewType(sExtension: string): PreviewType {
+  if (A_FRAME_EXTENSIONS.includes(sExtension)) {
+    return "frame";
+  }
   if (A_TEXT_EXTENSIONS.includes(sExtension)) {
     return "text";
   }
@@ -87,11 +93,13 @@ export default {
     const nDot = sName.lastIndexOf(".");
     const sExtension = nDot > 0 ? sName.substring(nDot + 1).toLowerCase() : "";
     const sPreviewType = getPreviewType(sExtension);
+    // HTML/JS/CSS: voller Name als Titel, sonst Name ohne Endung
+    const bFullName = sPreviewType === "frame" || nDot <= 0;
     return {
       name: sName,
       path: sPath,
       folder: false,
-      title: nDot > 0 ? sName.substring(0, nDot) : sName,
+      title: bFullName ? sName : sName.substring(0, nDot),
       extension: sExtension,
       previewType: sPreviewType,
       previewable: sPreviewType !== "",

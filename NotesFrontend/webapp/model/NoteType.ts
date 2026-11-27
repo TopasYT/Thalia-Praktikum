@@ -1,7 +1,7 @@
 /**
- * Art der Vorschau: Text, Bild, Audio oder keine ("")
+ * Art der Vorschau: Text, Bild, Audio, Iframe (HTML/JS/CSS) oder keine ("")
  */
-export type PreviewType = "text" | "image" | "audio" | "";
+export type PreviewType = "text" | "image" | "audio" | "frame" | "";
 
 /**
  * Ein Eintrag (Datei oder Ordner) in der Liste
@@ -13,12 +13,12 @@ export type NoteType = {
   path: string;
   /** true bei Ordnern */
   folder: boolean;
-  /** Name ohne Endung, z. B. "ABAP" (bei Ordnern der Ordnername) */
+  /** Name ohne Endung, z. B. "ABAP" (bei Ordnern und HTML/JS/CSS der volle Name) */
   title: string;
   /** Endung in Kleinbuchstaben ohne Punkt, z. B. "md" ("" wenn keine oder bei Ordnern) */
   extension: string;
   /** Art der Vorschau ("" = keine Vorschau möglich) */
   previewType: PreviewType;
-  /** true, wenn es eine Vorschau gibt (Text, Bild oder Audio) */
+  /** true, wenn es eine Vorschau gibt (Text, Bild, Audio oder Iframe) */
   previewable: boolean;
 };

@@ -2,7 +2,7 @@
 
 Datum: 2026-11-26
 Gehört zu: `2026-11-26_notizen-akzentfarbe-gruen_spezifikation.md`
-Status: wartet auf Freigabe
+Status: umgesetzt am 2026-11-26 (Prüfung im Browser durch den Nutzer steht aus)
 
 **Annahme zu den offenen Fragen der Spezifikation:** Ohne andere Angabe gelten die vorgeschlagenen Farbwerte
 (`#1b6b3a` hell, `#9ee2b4` dunkel). Feste Farbwerte sind nur in `accent.css` erlaubt.

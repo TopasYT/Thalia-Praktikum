@@ -7,8 +7,6 @@
     "start": "ui5 serve --config=ui5.yaml --accept-remote-connections -o index.html",
     "serve": "ui5 serve --config=ui5.yaml --accept-remote-connections",
     "build": "ui5 build --config=ui5-build.yaml --clean-dest --dest dist --all --include-task=generateVersionInfo",
-    "deploy": "shx rm -rf ../SpringbootServer/src/main/resources/static/notes && shx mkdir -p ../SpringbootServer/src/main/resources/static/notes && shx cp -r \"dist/*\" ../SpringbootServer/src/main/resources/static/notes/",
-    "build:deploy": "npm run build && npm run deploy",
     "check-eslint": "npx eslint",
     "check-prettier": "npx prettier --check .",
     "check-ts": "npx tsc --noEmit",
@@ -24,7 +22,6 @@
     "eslint": "^10.10.0",
     "globals": "^17.12.0",
     "prettier": "^3.9.7",
-    "shx": "^0.4.0",
     "typescript": "^6.0.3",
     "ui5-middleware-simpleproxy": "^3.9.0",
     "ui5-tooling-transpile": "^3.13.1"

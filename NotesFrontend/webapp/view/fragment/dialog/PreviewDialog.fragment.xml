@@ -45,6 +45,15 @@
 			afterRendering="onPreviewAudioRendered"
 			visible="{= ${ViewModel>/preview/type} === 'audio' &amp;&amp; !${ViewModel>/preview/error} }"
 		/>
+		<!-- Iframe-Vorschau für HTML, JS und CSS (abgeschottet per "sandbox") -->
+		<core:HTML
+			content="{
+				path: 'ViewModel>/preview/url',
+				formatter: '.formatFrameHtml'
+			}"
+			preferDOM="false"
+			visible="{= ${ViewModel>/preview/type} === 'frame' }"
+		/>
 		<beginButton>
 			<Button
 				icon="sap-icon://download"

@@ -19,7 +19,8 @@ Thalia-Praktikum/
 ```
 
 Das UI5-Projekt liegt bewusst **neben** dem Backend und nicht darin. Ins Backend
-gelangt nur der fertige Build, und zwar über `npm run build:deploy` in `NotesFrontend/`.
+gelangt nur der fertige Build (`NotesFrontend/dist/`), den die Skripte in `SpringbootServer/`
+nach `static/notes/` kopieren.
 
 Der Build-Output (`static/notes/`) ist nicht im Git. Die Skripte in `SpringbootServer/`
 bauen deshalb immer zuerst das Frontend und danach das Backend:
@@ -32,3 +33,16 @@ bauen deshalb immer zuerst das Frontend und danach das Backend:
 Voraussetzungen: Node.js/npm, Maven und Java im PATH.
 
 Frontend-Entwicklung mit Dev-Server: siehe [NotesFrontend/README.md](NotesFrontend/README.md).
+
+## Sicherheits-Header
+
+Der Server setzt bei jeder Antwort (API, Notizen-App, Minesweeper, Fehlerseiten) eine Reihe
+von Sicherheits-Headern, z. B. `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`
+und `Cross-Origin-*`. Die Liste mit Erklärung steht in
+[`SecurityHeadersFilter.java`](SpringbootServer/src/main/java/com/example/demo/SecurityHeadersFilter.java).
+
+Bewusst nicht gesetzt:
+
+- `Access-Control-Allow-Origin`: App und API laufen auf demselben Server, CORS wird nicht gebraucht.
+- Eine `Content-Security-Policy` für die ganze App: OpenUI5 braucht dafür Ausnahmen. Nur
+  Medien-Dateien aus `/api/notes/...?inline=true` bekommen eine eigene, strenge CSP.

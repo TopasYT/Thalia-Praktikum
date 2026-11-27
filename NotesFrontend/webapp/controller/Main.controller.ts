@@ -287,7 +287,7 @@ export default class Main extends FormatterController {
   }
 
   /**
-   * Nach dem Schließen (auch per Esc): URL leeren -> Bild/Audio verschwinden,
+   * Nach dem Schließen (auch per Esc): URL leeren -> Bild/Audio/Iframe verschwinden,
    * die Wiedergabe stoppt.
    * @ui5ignore Verwendung in Fragment PreviewDialog
    */
@@ -326,7 +326,7 @@ export default class Main extends FormatterController {
 
   /**
    * Öffnet die Vorschau.
-   * Text: Inhalt laden und anzeigen. Bild/Audio: nur die URL setzen, den Rest macht der Browser.
+   * Text: Inhalt laden und anzeigen. Bild/Audio/Iframe: nur die URL setzen, den Rest macht der Browser.
    */
   private async _openPreview(oNote: NoteType): Promise<void> {
     const oViewModel = this._getViewModel();

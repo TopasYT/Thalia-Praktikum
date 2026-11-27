@@ -1,7 +1,7 @@
 # Spezifikation: Grüne Akzentfarbe (dunkelgrün hell, pastellgrün dunkel)
 
 Datum: 2026-11-26
-Status: wartet auf Freigabe
+Status: umgesetzt am 2026-11-26 (Prüfung im Browser durch den Nutzer steht aus)
 
 ## Ziel
 

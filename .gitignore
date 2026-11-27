@@ -3,5 +3,16 @@ __pycache__/
 *.pyc
 **/node_modules/**
 
-# Build-Output der Notizen-App (wird per "npm run build:deploy" in NotesFrontend erzeugt)
+# Build-Output der Notizen-App (wird von SpringbootServer/start bzw. build erzeugt)
 SpringbootServer/src/main/resources/static/notes/
+
+# Lokale Claude-Code-Konfiguration (kann Zugangsdaten enthalten)
+.claude/
+.mcp.json
+
+# Lokale Dateien von IDE und Betriebssystem
+*.log
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

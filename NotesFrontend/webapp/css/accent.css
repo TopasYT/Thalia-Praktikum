@@ -1,0 +1,195 @@
+/* Eigene Akzentfarbe statt Horizon-Blau.
+ * Hell: Dunkelgrün, Dunkel: Pastellgrün.
+ *
+ * Einzige Datei mit festen Farbwerten (bewusste Ausnahme, siehe README).
+ * Zum Ändern der Farbe nur die Grundtöne (--thalia…) oben im jeweiligen Block anpassen.
+ *
+ * UI5 setzt am <html> die Klasse sapUiTheme-<theme> und tauscht sie beim Umschalten aus,
+ * dadurch wechseln die Farben live mit. "html.klasse" ist spezifischer als ":root" der
+ * Themes, die Werte greifen also unabhängig von der Ladereihenfolge.
+ *
+ * Die Liste der --sap…-Variablen enthält alle Horizon-Variablen mit Akzent-Blau
+ * (OpenUI5 1.154.0). Bewusst NICHT umgestellt: Status "Info" (…Information…/…Informative…),
+ * Farbpaletten (Accent, Avatar, Legend, Chart, Indication), Illustrationen und Shell. */
+
+/* ---------- Hell (sap_horizon): Dunkelgrün ---------- */
+html.sapUiTheme-sap_horizon {
+  /* Grundtöne (nur hier stehen feste Farben) */
+  --thaliaAccent: #1b6b3a; /* Hauptfarbe (Dunkelgrün) */
+  --thaliaAccentHover: #155a30; /* Hover/gedrückt, etwas dunkler */
+  --thaliaAccentText: #1b6b3a; /* Akzent als Schrift-/Linkfarbe */
+  --thaliaAccentFocus: #0f4223; /* Fokusrahmen */
+  --thaliaAccentSoft: #e6f4ea; /* zarter Hintergrund für Auswahl */
+  --thaliaOnAccent: #ffffff; /* Schrift auf Akzent-Flächen */
+
+  /* Grundfarben */
+  --sapBrandColor: var(--thaliaAccent);
+  --sapHighlightColor: var(--thaliaAccentText);
+  --sapSelectedColor: var(--thaliaAccentText);
+
+  /* Knöpfe */
+  --sapButton_Active_BorderColor: var(--thaliaAccentText);
+  --sapButton_Active_TextColor: var(--thaliaAccentText);
+  --sapButton_Emphasized_Active_BorderColor: var(--thaliaAccentText);
+  --sapButton_Emphasized_Active_TextColor: var(--thaliaAccentText);
+  --sapButton_Emphasized_Background: var(--thaliaAccent);
+  --sapButton_Emphasized_BorderColor: var(--thaliaAccent);
+  --sapButton_Emphasized_Hover_Background: var(--thaliaAccentHover);
+  --sapButton_Emphasized_Hover_BorderColor: var(--thaliaAccentHover);
+  --sapButton_Emphasized_Hover_TextColor: var(--thaliaOnAccent);
+  --sapButton_Emphasized_TextColor: var(--thaliaOnAccent);
+  --sapButton_Handle_Selected_TextColor: var(--thaliaAccentText);
+  --sapButton_Hover_TextColor: var(--thaliaAccentText);
+  --sapButton_IconColor: var(--thaliaAccentText);
+  --sapButton_Lite_Active_BorderColor: var(--thaliaAccentText);
+  --sapButton_Lite_Hover_TextColor: var(--thaliaAccentText);
+  --sapButton_Lite_TextColor: var(--thaliaAccentText);
+  --sapButton_Neutral_Active_BorderColor: var(--thaliaAccentText);
+  --sapButton_Neutral_Active_TextColor: var(--thaliaAccentText);
+  --sapButton_Neutral_Hover_TextColor: var(--thaliaAccentText);
+  --sapButton_Neutral_TextColor: var(--thaliaAccentText);
+  --sapButton_Selected_BorderColor: var(--thaliaAccentText);
+  --sapButton_Selected_Hover_BorderColor: var(--thaliaAccentText);
+  --sapButton_Selected_TextColor: var(--thaliaAccentText);
+  --sapButton_TextColor: var(--thaliaAccentText);
+  --sapButton_Track_Selected_Background: var(--thaliaAccent);
+  --sapButton_Track_Selected_BorderColor: var(--thaliaAccentText);
+  --sapButton_Track_Selected_TextColor: var(--thaliaOnAccent);
+
+  /* Links (z. B. Breadcrumbs) */
+  --sapLinkColor: var(--thaliaAccentText);
+  --sapLink_Active_Color: var(--thaliaAccentText);
+  --sapLink_Hover_Color: var(--thaliaAccentText);
+  --sapLink_Visited_Color: var(--thaliaAccentText);
+
+  /* Listen und Tabellen: Auswahl */
+  --sapList_SelectionBackgroundColor: var(--thaliaAccentSoft);
+  --sapList_SelectionBorderColor: var(--thaliaAccentText);
+
+  /* Eingabefelder (Suche, Select) */
+  --sapField_Active_BorderColor: var(--thaliaAccentText);
+  --sapField_Focus_BorderColor: var(--thaliaAccentFocus);
+  --sapField_Hover_BorderColor: var(--thaliaAccentText);
+
+  /* Inhalte: Fokus, Auswahl, Ladeanzeige */
+  --sapContent_BusyColor: var(--thaliaAccentText);
+  --sapContent_DragAndDropActiveColor: var(--thaliaAccentText);
+  --sapContent_FocusColor: var(--thaliaAccentFocus);
+  --sapContent_Selected_ForegroundColor: var(--thaliaAccentText);
+  --sapContent_Selected_MeasureIndicatorColor: var(--thaliaAccentText);
+  --sapContent_Selected_TextColor: var(--thaliaAccentText);
+
+  /* Tabs */
+  --sapTab_ForegroundColor: var(--thaliaAccentText);
+  --sapTab_IconColor: var(--thaliaAccentText);
+  --sapTab_Selected_Background: var(--thaliaAccent);
+  --sapTab_Selected_TextColor: var(--thaliaAccentText);
+
+  /* Slider */
+  --sapSlider_Active_HandleBorderColor: var(--thaliaAccentText);
+  --sapSlider_Selected_Background: var(--thaliaAccent);
+  --sapSlider_Selected_BorderColor: var(--thaliaAccentText);
+
+  /* Scrollleiste */
+  --sapScrollBar_SymbolColor: var(--thaliaAccentText);
+}
+
+/* ---------- Dunkel (sap_horizon_dark): Pastellgrün ---------- */
+html.sapUiTheme-sap_horizon_dark {
+  /* Grundtöne (nur hier stehen feste Farben) */
+  --thaliaAccent: #9ee2b4; /* Hauptfarbe (Pastellgrün) */
+  --thaliaAccentHover: #b6ebc7; /* Hover/gedrückt, etwas heller */
+  --thaliaAccentText: #9ee2b4; /* Akzent als Schrift-/Linkfarbe */
+  --thaliaAccentFocus: #c8f2d5; /* Fokusrahmen */
+  --thaliaAccentSoft: #1f3327; /* zarter Hintergrund für Auswahl */
+  --thaliaOnAccent: #0e2416; /* Schrift auf Akzent-Flächen (dunkel, Weiß wäre auf Pastell kaum lesbar) */
+
+  /* Grundfarben */
+  --sapBrandColor: var(--thaliaAccent);
+  --sapHighlightColor: var(--thaliaAccentText);
+  --sapSelectedColor: var(--thaliaAccentText);
+
+  /* Knöpfe */
+  --sapButton_Active_BorderColor: var(--thaliaAccentText);
+  --sapButton_Active_TextColor: var(--thaliaAccentText);
+  --sapButton_Emphasized_Active_BorderColor: var(--thaliaAccentText);
+  --sapButton_Emphasized_Active_TextColor: var(--thaliaAccentText);
+  --sapButton_Emphasized_Background: var(--thaliaAccent);
+  --sapButton_Emphasized_BorderColor: var(--thaliaAccent);
+  --sapButton_Emphasized_Hover_Background: var(--thaliaAccentHover);
+  --sapButton_Emphasized_Hover_BorderColor: var(--thaliaAccentHover);
+  --sapButton_Emphasized_Hover_TextColor: var(--thaliaOnAccent);
+  --sapButton_Emphasized_TextColor: var(--thaliaOnAccent);
+  --sapButton_Handle_Selected_TextColor: var(--thaliaAccentText);
+  --sapButton_Hover_TextColor: var(--thaliaAccentText);
+  --sapButton_IconColor: var(--thaliaAccentText);
+  --sapButton_Lite_Active_BorderColor: var(--thaliaAccentText);
+  --sapButton_Lite_Hover_TextColor: var(--thaliaAccentText);
+  --sapButton_Lite_TextColor: var(--thaliaAccentText);
+  --sapButton_Neutral_Active_BorderColor: var(--thaliaAccentText);
+  --sapButton_Neutral_Active_TextColor: var(--thaliaAccentText);
+  --sapButton_Neutral_Hover_TextColor: var(--thaliaAccentText);
+  --sapButton_Neutral_TextColor: var(--thaliaAccentText);
+  --sapButton_Selected_BorderColor: var(--thaliaAccentText);
+  --sapButton_Selected_Hover_BorderColor: var(--thaliaAccentText);
+  --sapButton_Selected_TextColor: var(--thaliaAccentText);
+  --sapButton_TextColor: var(--thaliaAccentText);
+  --sapButton_Track_Selected_Background: var(--thaliaAccent);
+  --sapButton_Track_Selected_BorderColor: var(--thaliaAccentText);
+  --sapButton_Track_Selected_TextColor: var(--thaliaOnAccent);
+
+  /* Links (z. B. Breadcrumbs) */
+  --sapLinkColor: var(--thaliaAccentText);
+  --sapLink_Active_Color: var(--thaliaAccentText);
+  --sapLink_Hover_Color: var(--thaliaAccentText);
+  --sapLink_Visited_Color: var(--thaliaAccentText);
+
+  /* Listen und Tabellen: Auswahl */
+  --sapList_SelectionBackgroundColor: var(--thaliaAccentSoft);
+  --sapList_SelectionBorderColor: var(--thaliaAccentText);
+
+  /* Eingabefelder (Suche, Select) */
+  --sapField_Active_BorderColor: var(--thaliaAccentText);
+  --sapField_Focus_BorderColor: var(--thaliaAccentFocus);
+  --sapField_Hover_BorderColor: var(--thaliaAccentText);
+
+  /* Inhalte: Fokus, Auswahl, Ladeanzeige */
+  --sapContent_BusyColor: var(--thaliaAccentText);
+  --sapContent_DragAndDropActiveColor: var(--thaliaAccentText);
+  --sapContent_FocusColor: var(--thaliaAccentFocus);
+  --sapContent_Selected_ForegroundColor: var(--thaliaAccentText);
+  --sapContent_Selected_MeasureIndicatorColor: var(--thaliaAccentText);
+  --sapContent_Selected_TextColor: var(--thaliaAccentText);
+
+  /* Tabs */
+  --sapTab_ForegroundColor: var(--thaliaAccentText);
+  --sapTab_IconColor: var(--thaliaAccentText);
+  --sapTab_Selected_Background: var(--thaliaAccent);
+  --sapTab_Selected_TextColor: var(--thaliaAccentText);
+
+  /* Slider */
+  --sapSlider_Active_HandleBorderColor: var(--thaliaAccentText);
+  --sapSlider_Selected_Background: var(--thaliaAccent);
+  --sapSlider_Selected_BorderColor: var(--thaliaAccentText);
+
+  /* Scrollleiste */
+  --sapScrollBar_SymbolColor: var(--thaliaAccentText);
+}
+
+/* Stellen, an denen sap.m das Blau fest im eigenen CSS hat (nicht über Variablen):
+ * gedrückter Zustand von Select (Typfilter) und Eingabefeld-Icons.
+ * Die Icon-Farbe im gedrückten Zustand (hell weiß, dunkel fast schwarz) passt bereits. */
+html.sapUiTheme-sap_horizon .sapMInputBaseIconPressed .sapMInputBaseIcon,
+html.sapUiTheme-sap_horizon .sapMInputBaseIconPressed .sapMInputBaseIcon:hover,
+html.sapUiTheme-sap_horizon
+  .sapMSltPressed.sapMSltIconOnly:not(.sapMSltDisabled),
+html.sapUiTheme-sap_horizon .sapMSltPressed > .sapMSltArrow,
+html.sapUiTheme-sap_horizon_dark .sapMInputBaseIconPressed .sapMInputBaseIcon,
+html.sapUiTheme-sap_horizon_dark
+  .sapMInputBaseIconPressed
+  .sapMInputBaseIcon:hover,
+html.sapUiTheme-sap_horizon_dark
+  .sapMSltPressed.sapMSltIconOnly:not(.sapMSltDisabled),
+html.sapUiTheme-sap_horizon_dark .sapMSltPressed > .sapMSltArrow {
+  background: var(--thaliaAccent);
+}

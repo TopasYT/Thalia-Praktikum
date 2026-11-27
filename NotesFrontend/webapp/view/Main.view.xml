@@ -147,9 +147,11 @@
 										}"
 										class="sapUiSmallMarginEnd"
 									/>
+									<!-- Zweite Zeile nur, wenn sie sich vom Titel unterscheidet
+										(nicht bei Ordnern und HTML/JS/CSS) -->
 									<ObjectIdentifier
 										title="{ViewModel>title}"
-										text="{ViewModel>name}"
+										text="{= ${ViewModel>title} === ${ViewModel>name} ? '' : ${ViewModel>name} }"
 									/>
 								</HBox>
 								<ObjectStatus

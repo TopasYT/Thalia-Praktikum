@@ -98,6 +98,12 @@ public class NotesController {
     MediaType mediaType = MediaTypeFactory.getMediaType(fileName)
         .orElse(MediaType.APPLICATION_OCTET_STREAM);
 
+    // Textdateien (z. B. .html, .css, .js, die im Iframe angezeigt werden): Zeichensatz
+    // mitschicken, sonst zeigt der Browser Umlaute evtl. falsch an.
+    if (isText(mediaType)) {
+      mediaType = new MediaType(mediaType, StandardCharsets.UTF_8);
+    }
+
     // "inline" sagt dem Browser: direkt anzeigen bzw. abspielen.
     String disposition = ContentDisposition.inline()
         .filename(fileName, StandardCharsets.UTF_8)
@@ -105,17 +111,24 @@ public class NotesController {
         .toString();
 
     // Sicherheit: SVG- und HTML-Dateien können JavaScript enthalten.
-    // - "nosniff": Der Browser nimmt den angegebenen Typ, statt selbst zu raten.
+    // - "nosniff" (Browser nimmt den angegebenen Typ, statt selbst zu raten) setzt der
+    // SecurityHeadersFilter für alle Antworten.
     // - "sandbox" in der Content-Security-Policy: Ruft jemand die Datei direkt auf,
     // läuft darin kein Skript.
     // Spulen bei Audio ("Range"-Anfragen, Antwort 206) erledigt Spring selbst.
     return ResponseEntity.ok()
         .header(HttpHeaders.CONTENT_DISPOSITION, disposition)
-        .header("X-Content-Type-Options", "nosniff")
         .header("Content-Security-Policy",
             "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'")
         .contentType(mediaType)
         .body(resource);
+  }
+
+  // true bei Textformaten: alles mit "text/..." (HTML, CSS, Markdown, ...) und JavaScript.
+  // SVG ("image/svg+xml") zählt nicht dazu, das zeigt der Browser als Bild an.
+  private static boolean isText(MediaType mediaType) {
+    return "text".equals(mediaType.getType())
+        || "javascript".equals(mediaType.getSubtype());
   }
 
   // Macht aus einem relativen Pfad (z. B. "Images/bild.png") einen Pfad im Notizen-Ordner.

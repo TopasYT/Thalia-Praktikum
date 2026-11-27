@@ -5,11 +5,16 @@ set -euo pipefail
 
 BACKEND_DIR="$(cd "$(dirname "$0")" && pwd)"
 FRONTEND_DIR="$BACKEND_DIR/../NotesFrontend"
+STATIC_NOTES="$BACKEND_DIR/src/main/resources/static/notes"
 
 echo "=== Frontend bauen und nach static/notes kopieren ==="
 cd "$FRONTEND_DIR"
 npm install --no-audit --no-fund
-npm run build:deploy
+npm run build
+# Nur static/notes leeren, Minesweeper-Dateien in static/ bleiben unangetastet
+rm -rf "$STATIC_NOTES"
+mkdir -p "$STATIC_NOTES"
+cp -r "$FRONTEND_DIR/dist/." "$STATIC_NOTES/"
 
 echo "=== Backend bauen ==="
 cd "$BACKEND_DIR"

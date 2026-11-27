@@ -64,6 +64,9 @@
       "css": [
         {
           "uri": "css/style.css"
+        },
+        {
+          "uri": "css/accent.css"
         }
       ]
     },

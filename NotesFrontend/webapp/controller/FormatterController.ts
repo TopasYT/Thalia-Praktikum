@@ -83,6 +83,22 @@ export default class FormatterController extends BaseController {
   }
 
   /**
+   * HTML für die Iframe-Vorschau (HTML, JS, CSS).
+   * "sandbox" ohne Werte: keine Skripte, keine Formulare, keine Popups und ein fremder
+   * Origin. Eine HTML-Datei kann so nicht auf die App oder die API zugreifen.
+   * Leere URL -> kein Iframe (dadurch verschwindet es beim Schließen).
+   *
+   * @param sUrl - URL der Datei
+   */
+  public formatFrameHtml(sUrl: string): string {
+    if (!sUrl) {
+      return "";
+    }
+    // URL für HTML maskieren, damit Sonderzeichen im Dateinamen nichts kaputt machen
+    return `<iframe class="thaliaNotesPreviewFrame" sandbox="" src="${encodeXML(sUrl)}" title="${encodeXML(this.getI18nText("action.preview"))}"></iframe>`;
+  }
+
+  /**
    * Titel der Liste mit Anzahl der angezeigten Notizen.
    *
    * @param nCount - Anzahl der (gefilterten) Einträge
